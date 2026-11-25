@@ -152,17 +152,17 @@ int main() {
         constexpr uint32_t  ONE   = 10;
 
         CKeyboardDragPolicy policy;
-        expect(policy.onKeyEvent(true, true, true, true, true, false, SUPER) == EKeyboardDragAction::PRESERVE, "SUPER prefix preserves the drag before the workspace key");
+        expect(policy.onKeyEvent(true, true, true, true, true, EWorkspaceBindMatch::NONE, SUPER) == EKeyboardDragAction::PRESERVE, "SUPER prefix preserves the drag before the workspace key");
         expect(!policy.followed(), "a modifier prefix alone is not a followed switch");
 
-        expect(policy.onKeyEvent(true, true, true, false, false, true, ONE) == EKeyboardDragAction::PRESERVE_UNTIL_FOLLOW, "a workspace bind press waits for the actual switch");
+        expect(policy.onKeyEvent(true, true, true, false, false, EWorkspaceBindMatch::IMMEDIATE, ONE) == EKeyboardDragAction::PRESERVE_UNTIL_FOLLOW, "a workspace bind press waits for the actual switch");
 
         policy.recordFollow(ONE, {SUPER, ONE});
         expect(policy.followed(), "a successful switch marks the drag as followed");
         expect(policy.chordContains(SUPER) && policy.chordContains(ONE), "the chord records SUPER and the workspace key");
 
-        expect(policy.onKeyEvent(true, true, false, false, false, false, ONE) == EKeyboardDragAction::PRESERVE, "releasing the workspace key keeps the drag");
-        expect(policy.onKeyEvent(true, true, false, true, true, false, SUPER) == EKeyboardDragAction::PRESERVE, "releasing SUPER keeps the drag");
+        expect(policy.onKeyEvent(true, true, false, false, false, EWorkspaceBindMatch::NONE, ONE) == EKeyboardDragAction::PRESERVE, "releasing the workspace key keeps the drag");
+        expect(policy.onKeyEvent(true, true, false, true, true, EWorkspaceBindMatch::NONE, SUPER) == EKeyboardDragAction::PRESERVE, "releasing SUPER keeps the drag");
         expect(policy.followed(), "the followed state survives the key releases");
     }
 
@@ -173,13 +173,13 @@ int main() {
         constexpr uint32_t  TWO   = 11;
 
         CKeyboardDragPolicy policy;
-        expect(policy.onKeyEvent(true, true, true, false, false, true, ONE) == EKeyboardDragAction::PRESERVE_UNTIL_FOLLOW, "the first workspace key waits for the switch");
+        expect(policy.onKeyEvent(true, true, true, false, false, EWorkspaceBindMatch::IMMEDIATE, ONE) == EKeyboardDragAction::PRESERVE_UNTIL_FOLLOW, "the first workspace key waits for the switch");
         policy.recordFollow(ONE, {SUPER, ONE});
-        expect(policy.onKeyEvent(true, true, false, false, false, false, ONE) == EKeyboardDragAction::PRESERVE, "the first workspace key release keeps the drag");
+        expect(policy.onKeyEvent(true, true, false, false, false, EWorkspaceBindMatch::NONE, ONE) == EKeyboardDragAction::PRESERVE, "the first workspace key release keeps the drag");
 
-        expect(policy.onKeyEvent(true, true, true, false, false, true, TWO) == EKeyboardDragAction::PRESERVE_UNTIL_FOLLOW, "a second workspace key starts a new preserve");
+        expect(policy.onKeyEvent(true, true, true, false, false, EWorkspaceBindMatch::IMMEDIATE, TWO) == EKeyboardDragAction::PRESERVE_UNTIL_FOLLOW, "a second workspace key starts a new preserve");
         policy.recordFollow(TWO, {SUPER, TWO});
-        expect(policy.onKeyEvent(true, true, false, false, false, false, TWO) == EKeyboardDragAction::PRESERVE, "releasing the second workspace key keeps the drag");
+        expect(policy.onKeyEvent(true, true, false, false, false, EWorkspaceBindMatch::NONE, TWO) == EKeyboardDragAction::PRESERVE, "releasing the second workspace key keeps the drag");
         expect(policy.chordContains(TWO), "the second workspace key joins the chord");
     }
 
@@ -189,8 +189,8 @@ int main() {
         constexpr uint32_t  Q     = 24;
 
         CKeyboardDragPolicy policy;
-        expect(policy.onKeyEvent(true, true, true, true, true, false, SUPER) == EKeyboardDragAction::PRESERVE, "modifier prefix keeps the drag");
-        expect(policy.onKeyEvent(true, true, true, false, false, false, Q) == EKeyboardDragAction::STANDARD, "an unrelated key after a modifier prefix uses the standard end");
+        expect(policy.onKeyEvent(true, true, true, true, true, EWorkspaceBindMatch::NONE, SUPER) == EKeyboardDragAction::PRESERVE, "modifier prefix keeps the drag");
+        expect(policy.onKeyEvent(true, true, true, false, false, EWorkspaceBindMatch::NONE, Q) == EKeyboardDragAction::STANDARD, "an unrelated key after a modifier prefix uses the standard end");
         expect(!policy.followed(), "the aborted prefix is cleared");
     }
 
@@ -200,10 +200,10 @@ int main() {
         constexpr uint32_t  Q     = 24;
 
         CKeyboardDragPolicy policy;
-        expect(policy.onKeyEvent(true, true, true, false, false, true, ONE) == EKeyboardDragAction::PRESERVE_UNTIL_FOLLOW, "the workspace key press starts a preserve");
+        expect(policy.onKeyEvent(true, true, true, false, false, EWorkspaceBindMatch::IMMEDIATE, ONE) == EKeyboardDragAction::PRESERVE_UNTIL_FOLLOW, "the workspace key press starts a preserve");
         policy.recordFollow(ONE, {SUPER, ONE});
 
-        expect(policy.onKeyEvent(true, true, true, false, false, false, Q) == EKeyboardDragAction::STANDARD, "an unrelated key after a followed switch still ends the drag");
+        expect(policy.onKeyEvent(true, true, true, false, false, EWorkspaceBindMatch::NONE, Q) == EKeyboardDragAction::STANDARD, "an unrelated key after a followed switch still ends the drag");
         expect(!policy.followed(), "an unrelated key clears the followed state");
     }
 
@@ -213,8 +213,8 @@ int main() {
         constexpr uint32_t  SUPER = 133;
 
         CKeyboardDragPolicy policy;
-        expect(policy.onKeyEvent(true, true, true, true, true, false, SUPER) == EKeyboardDragAction::PRESERVE, "the modifier prefix is preserved on press");
-        expect(policy.onKeyEvent(true, true, false, true, true, false, SUPER) == EKeyboardDragAction::STANDARD, "an aborted modifier prefix ends the drag on release");
+        expect(policy.onKeyEvent(true, true, true, true, true, EWorkspaceBindMatch::NONE, SUPER) == EKeyboardDragAction::PRESERVE, "the modifier prefix is preserved on press");
+        expect(policy.onKeyEvent(true, true, false, true, true, EWorkspaceBindMatch::NONE, SUPER) == EKeyboardDragAction::STANDARD, "an aborted modifier prefix ends the drag on release");
         expect(!policy.followed(), "an aborted modifier prefix leaves no followed state");
     }
 
@@ -223,7 +223,7 @@ int main() {
         constexpr uint32_t  ALT = 64;
 
         CKeyboardDragPolicy policy;
-        expect(policy.onKeyEvent(true, true, true, true, false, false, ALT) == EKeyboardDragAction::STANDARD, "an unrelated modifier uses the standard end");
+        expect(policy.onKeyEvent(true, true, true, true, false, EWorkspaceBindMatch::NONE, ALT) == EKeyboardDragAction::STANDARD, "an unrelated modifier uses the standard end");
     }
 
     {
@@ -231,8 +231,8 @@ int main() {
         constexpr uint32_t  ONE = 10;
 
         CKeyboardDragPolicy policy;
-        expect(policy.onKeyEvent(true, false, true, false, false, true, ONE) == EKeyboardDragAction::STANDARD, "keyboard follow disabled uses the standard end");
-        expect(policy.onKeyEvent(false, true, true, false, false, true, ONE) == EKeyboardDragAction::STANDARD, "no active drag uses the standard end");
+        expect(policy.onKeyEvent(true, false, true, false, false, EWorkspaceBindMatch::IMMEDIATE, ONE) == EKeyboardDragAction::STANDARD, "keyboard follow disabled uses the standard end");
+        expect(policy.onKeyEvent(false, true, true, false, false, EWorkspaceBindMatch::IMMEDIATE, ONE) == EKeyboardDragAction::STANDARD, "no active drag uses the standard end");
     }
 
     {
@@ -241,10 +241,10 @@ int main() {
         constexpr uint32_t  ONE   = 10;
 
         CKeyboardDragPolicy policy;
-        expect(policy.onKeyEvent(true, true, false, false, false, true, ONE) == EKeyboardDragAction::PRESERVE_UNTIL_FOLLOW,
+        expect(policy.onKeyEvent(true, true, false, false, false, EWorkspaceBindMatch::IMMEDIATE, ONE) == EKeyboardDragAction::PRESERVE_UNTIL_FOLLOW,
                "a release workspace bind waits for the switch on release");
         policy.recordFollow(ONE, {SUPER, ONE});
-        expect(policy.onKeyEvent(true, true, false, true, true, false, SUPER) == EKeyboardDragAction::PRESERVE, "the release bind chord can release SUPER without ending the drag");
+        expect(policy.onKeyEvent(true, true, false, true, true, EWorkspaceBindMatch::NONE, SUPER) == EKeyboardDragAction::PRESERVE, "the release bind chord can release SUPER without ending the drag");
     }
 
     {
@@ -252,12 +252,97 @@ int main() {
         constexpr uint32_t  ONE   = 10;
 
         CKeyboardDragPolicy policy;
-        expect(policy.onKeyEvent(true, true, true, false, false, true, ONE) == EKeyboardDragAction::PRESERVE_UNTIL_FOLLOW, "the workspace press before reset is preserved");
+        expect(policy.onKeyEvent(true, true, true, false, false, EWorkspaceBindMatch::IMMEDIATE, ONE) == EKeyboardDragAction::PRESERVE_UNTIL_FOLLOW, "the workspace press before reset is preserved");
         policy.recordFollow(ONE, {SUPER, ONE});
         policy.reset();
         expect(!policy.followed(), "reset clears the followed state");
         expect(!policy.chordContains(SUPER), "reset clears the chord");
-        expect(policy.onKeyEvent(true, true, false, false, false, false, ONE) == EKeyboardDragAction::STANDARD, "a release after reset uses the standard end");
+        expect(policy.onKeyEvent(true, true, false, false, false, EWorkspaceBindMatch::NONE, ONE) == EKeyboardDragAction::STANDARD, "a release after reset uses the standard end");
+    }
+
+    {
+        // longPress workspace binds dispatch from an event-loop timer. The
+        // initial press must not end the drag, but releasing the key before the
+        // timer fires (no workspace change) restores the standard end.
+        constexpr uint32_t ONE = 10;
+
+        CKeyboardDragPolicy policy;
+        expect(policy.onKeyEvent(true, true, true, false, false, EWorkspaceBindMatch::DEFERRED, ONE) == EKeyboardDragAction::PRESERVE,
+               "a long-press workspace key keeps the drag while its timer is pending");
+        expect(policy.onKeyEvent(true, true, false, false, false, EWorkspaceBindMatch::NONE, ONE) == EKeyboardDragAction::STANDARD,
+               "releasing a long-press key before its timer ends the drag");
+    }
+
+    {
+        // The long-press timer follows the workspace switch later. From then on
+        // the release of the key belongs to the followed chord.
+        constexpr uint32_t SUPER = 133;
+        constexpr uint32_t ONE   = 10;
+
+        CKeyboardDragPolicy policy;
+        expect(policy.onKeyEvent(true, true, true, false, false, EWorkspaceBindMatch::DEFERRED, ONE) == EKeyboardDragAction::PRESERVE,
+               "the long-press press preserves the pending drag");
+        policy.recordFollow(ONE, {SUPER, ONE});
+        expect(policy.onKeyEvent(true, true, false, false, false, EWorkspaceBindMatch::NONE, ONE) == EKeyboardDragAction::PRESERVE,
+               "the workspace key release after a long-press follow keeps the drag");
+        expect(policy.onKeyEvent(true, true, false, true, true, EWorkspaceBindMatch::NONE, SUPER) == EKeyboardDragAction::PRESERVE,
+               "the modifier release after a long-press follow keeps the drag");
+    }
+
+    {
+        // Unrelated keys during a pending long press still use the standard end.
+        constexpr uint32_t ONE = 10;
+        constexpr uint32_t Q   = 24;
+
+        CKeyboardDragPolicy policy;
+        expect(policy.onKeyEvent(true, true, true, false, false, EWorkspaceBindMatch::DEFERRED, ONE) == EKeyboardDragAction::PRESERVE,
+               "the long-press press preserves the drag");
+        expect(policy.onKeyEvent(true, true, true, false, false, EWorkspaceBindMatch::NONE, Q) == EKeyboardDragAction::STANDARD,
+               "an unrelated key during the long-press wait ends the drag");
+    }
+
+    {
+        // Only the button that started the drag ends a plugin-managed drag. A
+        // button that was already held when the drag started must not end it.
+        constexpr uint32_t LEFT  = 272;
+        constexpr uint32_t RIGHT = 273;
+
+        CDragButtonTracker buttons;
+        expect(buttons.startedButton() == 0 && !buttons.managed(), "no button is tracked initially");
+
+        buttons.press(false, LEFT);
+        buttons.begin();
+        expect(buttons.startedButton() == LEFT, "the press that starts the drag is remembered");
+
+        buttons.press(true, RIGHT);
+        expect(buttons.startedButton() == LEFT, "an extra held button does not replace the drag button");
+
+        buttons.manage(LEFT);
+        expect(buttons.managed(), "a workspace change makes the drag plugin-managed");
+        expect(!buttons.release(RIGHT), "releasing another held button does not end the drag");
+        expect(buttons.managed() && buttons.managedButton() == LEFT, "the drag button is still managed");
+        expect(buttons.release(LEFT), "releasing the drag button ends the drag");
+        expect(!buttons.managed(), "the managed state is cleared after the release");
+    }
+
+    {
+        // beginDragTarget() is the drag lifetime boundary: a new drag forgets
+        // the managed button and uses the press that started it.
+        constexpr uint32_t LEFT  = 272;
+        constexpr uint32_t RIGHT = 273;
+
+        CDragButtonTracker buttons;
+        buttons.press(false, LEFT);
+        buttons.begin();
+        buttons.manage(LEFT);
+
+        buttons.press(true, RIGHT);
+        buttons.begin();
+        expect(!buttons.managed(), "a new drag starts unmanaged");
+        expect(buttons.startedButton() == RIGHT, "a new drag uses the press that began it");
+
+        buttons.reset();
+        expect(buttons.startedButton() == 0 && buttons.managedButton() == 0, "reset clears the tracker");
     }
 
     if (g_failures != 0) {

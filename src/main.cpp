@@ -20,6 +20,7 @@
 #include <any>
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -63,11 +64,11 @@ namespace {
     // CInputManager::m_currentlyHeldButtons when a workspace change happens.
     std::set<uint32_t> g_pressedButtons;
 
-    // Buttons that were held when an active drag was carried across a
-    // workspace change. CInputManager::releaseAllMouseButtons() clears
-    // Hyprland's private held-button list during that change, so the real
-    // release is ignored by CInputManager::onMouseButton().
-    std::vector<uint32_t> g_followedDragButtons;
+    // The button that started the active drag. A workspace change clears
+    // Hyprland's private held-button list, so the real release is ignored by
+    // CInputManager::onMouseButton() and the plugin has to end the drag itself.
+    // Only that button's release ends the drag, not another held button's.
+    CDragButtonTracker g_dragButton;
 
     // Cross-monitor workspace changes need their cursor warp to finish before
     // the drag anchor can be corrected. Re-anchoring is deferred to an idle
@@ -105,6 +106,7 @@ namespace {
     using FnSwipeEnd        = void (*)(CInputManager*, IPointer::SSwipeEndEvent);
     using FnMoveMouse       = void (*)(Layout::CLayoutManager*, const Vector2D&);
     using FnResetThreshold  = void (*)(Layout::Supplementary::CDragStateController*);
+    using FnBeginDrag       = void (*)(Layout::CLayoutManager*, SP<Layout::ITarget>, eMouseBindMode, std::optional<Layout::eRectCorner>, bool);
 
     CFunctionHook*    g_hookKeyEvent       = nullptr;
     CFunctionHook*    g_hookEnsureMouse    = nullptr;
@@ -114,6 +116,7 @@ namespace {
     CFunctionHook*    g_hookSwipeEnd       = nullptr;
     CFunctionHook*    g_hookMoveMouse      = nullptr;
     CFunctionHook*    g_hookResetThreshold = nullptr;
+    CFunctionHook*    g_hookBeginDrag      = nullptr;
 
     FnOnKeyEvent      g_origOnKeyEvent      = nullptr;
     FnEnsureMouseBind g_origEnsureMouseBind = nullptr;
@@ -123,17 +126,27 @@ namespace {
     FnSwipeEnd        g_origSwipeEnd        = nullptr;
     FnMoveMouse       g_origMoveMouse       = nullptr;
     FnResetThreshold  g_origResetThreshold  = nullptr;
+    FnBeginDrag       g_origBeginDrag       = nullptr;
 
     // -----------------------------------------------------------------------
     // Small helpers
     // -----------------------------------------------------------------------
 
-    bool buttonStillHeld(const std::vector<uint32_t>& buttons) {
-        return std::ranges::any_of(buttons, [](uint32_t button) { return g_pressedButtons.contains(button); });
+    uint32_t currentDragButton() {
+        const auto STARTED = g_dragButton.startedButton();
+        if (STARTED != 0 && g_pressedButtons.contains(STARTED))
+            return STARTED;
+
+        return g_pressedButtons.empty() ? 0 : *g_pressedButtons.begin();
     }
 
-    std::vector<uint32_t> currentButtons() {
-        return {g_pressedButtons.begin(), g_pressedButtons.end()};
+    // CMonitor::changeWorkspace() calls CInputManager::releaseAllMouseButtons()
+    // before workspace.active is emitted. The drag controller is not ended, so
+    // from this point on the physical release has to be handled by the plugin,
+    // even when the workspace change is not followed.
+    void markCurrentDragForRelease() {
+        if (!g_dragButton.managed())
+            g_dragButton.manage(currentDragButton());
     }
 
     bool follows(ESwitchOrigin origin) {
@@ -279,19 +292,19 @@ namespace {
         return pressed;
     }
 
-    bool startsFollowedWorkspaceBind(const IKeyboard::SKeyEvent& event, const SP<IKeyboard>& keyboard) {
+    EWorkspaceBindMatch matchFollowedWorkspaceBind(const IKeyboard::SKeyEvent& event, const SP<IKeyboard>& keyboard) {
         if (!follows(ESwitchOrigin::KEYBOARD))
-            return false;
+            return EWorkspaceBindMatch::NONE;
 
         if (!g_pKeybindManager || !g_pInputManager || !g_layoutManager)
-            return false;
+            return EWorkspaceBindMatch::NONE;
 
         const auto& DRAG = g_layoutManager->dragController();
         if (!DRAG || !DRAG->target() || DRAG->mode() != MBIND_MOVE)
-            return false;
+            return EWorkspaceBindMatch::NONE;
 
         if (!Desktop::View::validMapped(DRAG->target()->window()))
-            return false;
+            return EWorkspaceBindMatch::NONE;
 
         const auto KEYCODE = sc<xkb_keycode_t>(event.keycode + 8);
 
@@ -300,25 +313,33 @@ namespace {
             // state at press time is what Hyprland matches against.
             const auto* PRESSED = pressedKeyFor(KEYCODE);
             if (!PRESSED)
-                return false;
+                return EWorkspaceBindMatch::NONE;
 
             for (const auto& BIND : g_pKeybindManager->m_keybinds) {
                 if (bindMatches(BIND, keyboard, KEYCODE, PRESSED->keysym, PRESSED->modmaskAtPressTime, PRESSED->submapAtPress, true))
-                    return true;
+                    return EWorkspaceBindMatch::IMMEDIATE;
             }
 
-            return false;
+            return EWorkspaceBindMatch::NONE;
         }
 
         const auto MODS   = g_pInputManager->getModsFromAllKBs();
         const auto SUBMAP = g_pKeybindManager->getCurrentSubmap();
 
+        bool       deferred = false;
         for (const auto& BIND : g_pKeybindManager->m_keybinds) {
-            if (bindMatches(BIND, keyboard, KEYCODE, XKB_KEY_NoSymbol, MODS, SUBMAP, false))
-                return true;
+            if (!bindMatches(BIND, keyboard, KEYCODE, XKB_KEY_NoSymbol, MODS, SUBMAP, false))
+                continue;
+
+            // longPress binds do not dispatch from this event. Their dispatcher
+            // runs from m_longPressTimer while the key is still held.
+            if (!BIND->longPress)
+                return EWorkspaceBindMatch::IMMEDIATE;
+
+            deferred = true;
         }
 
-        return false;
+        return deferred ? EWorkspaceBindMatch::DEFERRED : EWorkspaceBindMatch::NONE;
     }
 
     // Repeat/long-press workspace binds dispatch from an event-loop timer, not
@@ -403,7 +424,7 @@ namespace {
             if (!DRAG || DRAG->target() != TARGET || DRAG->mode() != MBIND_MOVE)
                 return;
 
-            if (!buttonStillHeld(currentButtons()))
+            if (!g_dragButton.managed() || !g_pressedButtons.contains(g_dragButton.managedButton()))
                 return;
 
             if (REPOSITION && g_pInputManager) {
@@ -441,13 +462,13 @@ namespace {
             const bool  DRAG_ACTIVE = DRAG && DRAG->target() && DRAG->mode() == MBIND_MOVE && Desktop::View::validMapped(DRAG->target()->window());
 
             if (DRAG_ACTIVE) {
-                const auto KEYCODE                = sc<xkb_keycode_t>(KEYEVENT->keycode + 8);
-                const bool PRESSED                = KEYEVENT->state == WL_KEYBOARD_KEY_STATE_PRESSED;
-                const bool IS_MODIFIER            = g_pKeybindManager->keycodeToModifier(KEYCODE) != 0;
-                const bool MODIFIER_PREFIX        = IS_MODIFIER && modifierUsedByWorkspaceBind(KEYCODE);
-                const bool MATCHES_WORKSPACE_BIND = startsFollowedWorkspaceBind(*KEYEVENT, keyboard);
+                const auto KEYCODE         = sc<xkb_keycode_t>(KEYEVENT->keycode + 8);
+                const bool PRESSED         = KEYEVENT->state == WL_KEYBOARD_KEY_STATE_PRESSED;
+                const bool IS_MODIFIER     = g_pKeybindManager->keycodeToModifier(KEYCODE) != 0;
+                const bool MODIFIER_PREFIX = IS_MODIFIER && modifierUsedByWorkspaceBind(KEYCODE);
+                const auto WORKSPACE_BIND  = matchFollowedWorkspaceBind(*KEYEVENT, keyboard);
 
-                const auto ACTION = g_keyboardDragPolicy.onKeyEvent(true, follows(ESwitchOrigin::KEYBOARD), PRESSED, IS_MODIFIER, MODIFIER_PREFIX, MATCHES_WORKSPACE_BIND, KEYCODE);
+                const auto ACTION = g_keyboardDragPolicy.onKeyEvent(true, follows(ESwitchOrigin::KEYBOARD), PRESSED, IS_MODIFIER, MODIFIER_PREFIX, WORKSPACE_BIND, KEYCODE);
 
                 if (ACTION != EKeyboardDragAction::STANDARD) {
                     // A modifier prefix and the releases of an already followed
@@ -474,8 +495,8 @@ namespace {
             // behaviour: the drag ends as part of this key event.
             const auto& DRAG = g_layoutManager->dragController();
             if (DRAG && DRAG->target() && DRAG->target() == PRESERVE_TARGET && DRAG->mode() == MBIND_MOVE) {
-                g_followedDragButtons.clear();
                 g_keyboardDragPolicy.reset();
+                g_dragButton.reset();
                 g_layoutManager->endDragTarget();
             }
         }
@@ -518,6 +539,22 @@ namespace {
         }
 
         g_origMoveMouse(self, position);
+    }
+
+    void hookBeginDragTarget(Layout::CLayoutManager* self, SP<Layout::ITarget> target, eMouseBindMode mode, std::optional<Layout::eRectCorner> forcedEdge,
+                             bool exclusiveDeviceGrab) {
+        // A new drag is a new lifetime. Do not leak the chord, the release
+        // button or a pending cross-monitor correction from the previous drag.
+        g_dragButton.begin();
+        g_keyboardDragPolicy.reset();
+
+        g_crossMonitorFollow.lock.reset();
+        g_crossMonitorFollow.target.reset();
+        g_crossMonitorFollow.workspace.reset();
+        g_crossMonitorFollow.grabOffset = {};
+        g_crossMonitorFollow.reposition = false;
+
+        g_origBeginDrag(self, std::move(target), mode, forcedEdge, exclusiveDeviceGrab);
     }
 
     void hookResetDragThreshold(Layout::Supplementary::CDragStateController* self) {
@@ -569,27 +606,29 @@ namespace {
     void onPointerButton(const IPointer::SButtonEvent& event, Event::SCallbackInfo&) {
         if (event.state == WL_POINTER_BUTTON_STATE_PRESSED) {
             const auto& DRAG = g_layoutManager->dragController();
-            if (!DRAG || !DRAG->target()) {
-                g_followedDragButtons.clear(); // stale state from a previous drag
+            g_dragButton.press(DRAG && DRAG->target(), event.button);
+
+            if (!DRAG || !DRAG->target())
                 g_keyboardDragPolicy.reset();
-            }
 
             g_pressedButtons.insert(event.button);
             return;
         }
 
-        // A followed workspace change calls CInputManager::releaseAllMouseButtons(),
+        // A workspace change calls CInputManager::releaseAllMouseButtons(),
         // which clears Hyprland's held-button list without ending the drag. When
         // the real release arrives, CInputManager::onMouseButton returns early
         // because the button is no longer in that list, so the drag would stay
-        // active forever. End it here, using the same CDragStateController::dragEnd()
-        // path a normal release uses.
-        const auto& DRAG        = g_layoutManager->dragController();
-        const bool  WASFOLLOWED = std::ranges::find(g_followedDragButtons, event.button) != g_followedDragButtons.end();
-        std::erase(g_followedDragButtons, event.button);
+        // active. End it here for the button that started the drag, using the
+        // same CDragStateController::dragEnd() path a normal release uses.
+        // Releasing another held button must not end the drag.
+        const bool  MANAGED = g_dragButton.release(event.button);
+        const auto& DRAG    = g_layoutManager->dragController();
 
-        if (WASFOLLOWED && DRAG && DRAG->target() && DRAG->mode() == MBIND_MOVE) {
-            g_keyboardDragPolicy.reset();
+        if (MANAGED && DRAG && DRAG->target()) {
+            if (DRAG->mode() == MBIND_MOVE)
+                g_keyboardDragPolicy.reset();
+
             g_layoutManager->endDragTarget();
         }
 
@@ -600,17 +639,23 @@ namespace {
         if (!workspace || workspace->m_isSpecialWorkspace)
             return;
 
-        const auto ORIGIN = currentOrigin();
-        if (!follows(ORIGIN))
-            return;
-
         const auto& DRAG = g_layoutManager->dragController();
-        if (!DRAG || !DRAG->target() || DRAG->mode() != MBIND_MOVE)
+        if (!DRAG || !DRAG->target())
             return;
 
         const auto TARGET = DRAG->target();
         const auto WINDOW = TARGET->window();
         if (!Desktop::View::validMapped(WINDOW))
+            return;
+
+        // changeWorkspace() has already called releaseAllMouseButtons() for this
+        // external workspace change, whether the plugin follows it or not. The
+        // physical release must end the drag even when follow_* is disabled;
+        // otherwise the drag would remain active with Hyprland ignoring it.
+        markCurrentDragForRelease();
+
+        const auto ORIGIN = currentOrigin();
+        if (!follows(ORIGIN) || DRAG->mode() != MBIND_MOVE)
             return;
 
         const auto OLD_MONITOR     = WINDOW->m_monitor;
@@ -627,8 +672,6 @@ namespace {
 
         if (!moveToWorkspace(TARGET, workspace))
             return;
-
-        g_followedDragButtons = currentButtons();
 
         if (ORIGIN == ESwitchOrigin::KEYBOARD) {
             // Keep the keys that formed this switch as the chord whose release
@@ -699,6 +742,7 @@ namespace {
             hook = nullptr;
         };
 
+        remove(g_hookBeginDrag);
         remove(g_hookResetThreshold);
         remove(g_hookMoveMouse);
         remove(g_hookSwipeEnd);
@@ -716,6 +760,7 @@ namespace {
         g_origSwipeEnd        = nullptr;
         g_origMoveMouse       = nullptr;
         g_origResetThreshold  = nullptr;
+        g_origBeginDrag       = nullptr;
     }
 
     bool installHooks() {
@@ -753,6 +798,11 @@ namespace {
             return false;
 
         g_origMoveMouse = reinterpret_cast<FnMoveMouse>(g_hookMoveMouse->m_original);
+
+        if (!installHook("beginDragTarget", "14CLayoutManager15beginDragTarget", reinterpret_cast<const void*>(&hookBeginDragTarget), &g_hookBeginDrag))
+            return false;
+
+        g_origBeginDrag = reinterpret_cast<FnBeginDrag>(g_hookBeginDrag->m_original);
 
         if (!installHook("resetDragThresholdReached", "25resetDragThresholdReached", reinterpret_cast<const void*>(&hookResetDragThreshold), &g_hookResetThreshold))
             return false;
@@ -828,6 +878,16 @@ APICALL EXPORT void PLUGIN_EXIT() {
     // shared object. Drop them before Hyprland dlcloses it.
     g_listeners.clear();
 
+    // If a workspace change already made Hyprland forget the held buttons, the
+    // drag can no longer be finished by Hyprland's normal release path. Drop it
+    // while the code that knows about it is still loaded instead of leaving a
+    // permanently grabbed window behind.
+    if (g_dragButton.managed() && g_layoutManager) {
+        const auto& DRAG = g_layoutManager->dragController();
+        if (DRAG && DRAG->target())
+            g_layoutManager->endDragTarget();
+    }
+
     removeHooks();
 
     g_crossMonitorFollow.lock.reset();
@@ -844,7 +904,7 @@ APICALL EXPORT void PLUGIN_EXIT() {
     g_activeKeyboardPreserveTarget.reset();
     g_keyboardDragPolicy.reset();
     g_dragFollowedInInputCall = false;
-    g_followedDragButtons.clear();
+    g_dragButton.reset();
     g_pressedButtons.clear();
 
     g_followKeyboard.reset();

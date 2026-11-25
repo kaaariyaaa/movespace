@@ -103,6 +103,15 @@ namespace movespace {
         bool m_followed      = false;
     };
 
+    // How a key event relates to a workspace bind. DEFERRED means the bind uses
+    // longPress and will dispatch from an event-loop timer, not from this event,
+    // so no workspace change must be expected before the key is released.
+    enum class EWorkspaceBindMatch : unsigned char {
+        NONE = 0,
+        IMMEDIATE,
+        DEFERRED,
+    };
+
     // What the key event wrapper should do with Hyprland's standard drag end.
     enum class EKeyboardDragAction : unsigned char {
         // Let CKeybindManager::ensureMouseBindState() end the drag as usual.
@@ -133,7 +142,7 @@ namespace movespace {
     class CKeyboardDragPolicy {
       public:
         [[nodiscard]] EKeyboardDragAction onKeyEvent(bool dragActive, bool followKeyboard, bool pressed, bool isModifier, bool modifierUsedByWorkspaceBind,
-                                                     bool matchesWorkspaceBind, uint32_t keycode);
+                                                     EWorkspaceBindMatch workspaceBind, uint32_t keycode);
 
         // Called after the grabbed window was moved to the new workspace. Keeps
         // the keys held at that moment as the chord that may release without
@@ -152,6 +161,47 @@ namespace movespace {
         uint32_t           m_lastWorkspaceKeycode = 0;
 
         std::set<uint32_t> m_chordKeys;
+    };
+
+    // Tracks which physical pointer button started the active drag.
+    //
+    // A workspace change calls CInputManager::releaseAllMouseButtons(), which
+    // clears Hyprland's own held-button list. The drag controller keeps its
+    // target, so the later physical release of the drag button is ignored by
+    // CInputManager::onMouseButton(). The plugin has to end that drag itself.
+    //
+    // The release that ends the drag is the one for the button that started it,
+    // not for any other button that happened to be held at the same time. The
+    // button is captured when Hyprland actually begins the drag, which is also
+    // the only reliable reset point for a drag that starts while another drag
+    // is being ended by the same input event.
+    class CDragButtonTracker {
+      public:
+        // Every physical press is remembered. The press that starts a drag is
+        // the last one seen before CLayoutManager::beginDragTarget().
+        void press(bool dragActive, uint32_t button);
+
+        // Called from the beginDragTarget hook. Keeps the last physical press as
+        // the button that started the drag and forgets the previous drag.
+        void               begin();
+
+        // Marks the active drag as needing a plugin-managed release.
+        void manage(uint32_t button);
+
+        // Returns true when the physical release of this button must end the
+        // drag. The managed state is cleared in that case.
+        bool release(uint32_t button);
+
+        void               reset();
+
+        [[nodiscard]] uint32_t startedButton() const;
+        [[nodiscard]] uint32_t managedButton() const;
+        [[nodiscard]] bool     managed() const;
+
+      private:
+        uint32_t m_lastPressedButton = 0;
+        uint32_t m_startedButton     = 0;
+        uint32_t m_managedButton     = 0;
     };
 
 } // namespace movespace

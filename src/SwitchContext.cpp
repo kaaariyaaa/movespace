@@ -90,17 +90,21 @@ namespace movespace {
     }
 
     EKeyboardDragAction CKeyboardDragPolicy::onKeyEvent(bool dragActive, bool followKeyboard, bool pressed, bool isModifier, bool modifierUsedByWorkspaceBind,
-                                                        bool matchesWorkspaceBind, uint32_t keycode) {
+                                                        EWorkspaceBindMatch workspaceBind, uint32_t keycode) {
         if (!dragActive || !followKeyboard) {
             reset();
             return EKeyboardDragAction::STANDARD;
         }
 
         if (pressed) {
-            if (matchesWorkspaceBind) {
+            if (workspaceBind != EWorkspaceBindMatch::NONE) {
                 m_modifierPrefix       = false;
                 m_lastWorkspaceKeycode = keycode;
-                return EKeyboardDragAction::PRESERVE_UNTIL_FOLLOW;
+
+                // A long-press bind dispatches from a timer after this event, so
+                // there is no workspace change to wait for yet. Keep the drag
+                // until the timer follows it or the key is released.
+                return workspaceBind == EWorkspaceBindMatch::DEFERRED ? EKeyboardDragAction::PRESERVE : EKeyboardDragAction::PRESERVE_UNTIL_FOLLOW;
             }
 
             // A modifier used by a workspace bind is a chord prefix. Keep the drag
@@ -120,7 +124,7 @@ namespace movespace {
             return EKeyboardDragAction::STANDARD;
         }
 
-        if (matchesWorkspaceBind) {
+        if (workspaceBind == EWorkspaceBindMatch::IMMEDIATE) {
             m_modifierPrefix       = false;
             m_lastWorkspaceKeycode = keycode;
             return EKeyboardDragAction::PRESERVE_UNTIL_FOLLOW;
@@ -178,6 +182,53 @@ namespace movespace {
 
     bool CKeyboardDragPolicy::chordContains(uint32_t keycode) const {
         return m_chordKeys.contains(keycode);
+    }
+
+    void CDragButtonTracker::press(bool dragActive, uint32_t button) {
+        m_lastPressedButton = button;
+
+        if (!dragActive) {
+            m_startedButton = button;
+            m_managedButton = 0;
+        }
+    }
+
+    void CDragButtonTracker::begin() {
+        if (m_lastPressedButton != 0)
+            m_startedButton = m_lastPressedButton;
+
+        m_managedButton = 0;
+    }
+
+    void CDragButtonTracker::manage(uint32_t button) {
+        if (button != 0)
+            m_managedButton = button;
+    }
+
+    bool CDragButtonTracker::release(uint32_t button) {
+        if (button == 0 || button != m_managedButton)
+            return false;
+
+        m_managedButton = 0;
+        return true;
+    }
+
+    void CDragButtonTracker::reset() {
+        m_lastPressedButton = 0;
+        m_startedButton     = 0;
+        m_managedButton     = 0;
+    }
+
+    uint32_t CDragButtonTracker::startedButton() const {
+        return m_startedButton;
+    }
+
+    uint32_t CDragButtonTracker::managedButton() const {
+        return m_managedButton;
+    }
+
+    bool CDragButtonTracker::managed() const {
+        return m_managedButton != 0;
     }
 
 } // namespace movespace

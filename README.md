@@ -40,12 +40,18 @@ Hyprland の `CDragStateController::dragEnd()` に任せます。
   でもドラッグを終了しません。実際のマウスボタン release だけが Hyprland 標準の
   `dragEnd()` を実行します。切替が実際に起きなかった場合（同じワークスペース、
   無効な移動先など）は、キーイベントの終了時に通常どおりドラッグを終了します。
+  `longPress` を指定した `workspace` bind は、タイマーが dispatcher を呼ぶまで
+  ドラッグを保持します。タイマー発火前にキーを離した場合は標準どおり終了します。
 - **スクロール / ジェスチャ**: ドラッグを維持したまま移動します。
 - **IPC**: `hyprctl dispatch workspace` など。既定では追従しません。
 
 掴んでいないときは、入力イベントを観測するだけでワークスペースやウィンドウには
-一切触りません。`follow_*` が無効な操作元では、ドラッグ終了を含む Hyprland の
-標準動作を変更しません。
+一切触りません。`follow_*` が無効な操作元ではウィンドウの追従は行いません。
+ただし、ワークスペース切替は Hyprland の `releaseAllMouseButtons()` を経由して
+保持ボタン一覧を消すため、その時点でドラッグ中だった場合は、プラグインがドラッグを
+開始したボタンの release を検出して標準の `dragEnd()` を実行します。これは
+`follow_*` の値にかかわらず、ボタン release が無視されてドラッグが残るのを防ぐためです。
+他の保持ボタンの release ではドラッグを終了しません。
 
 ### 操作元の判定
 
@@ -67,7 +73,9 @@ Hyprland の `workspace.active` イベントには「どの操作で切り替わ
 キーリピート bind と long-press bind はイベントループのタイマーから dispatcher を
 呼ぶため、`onKeyEvent()` の外で `workspace.active` が発生します。この経路は、
 該当する `workspace` bind が物理キーで押されている間だけキーボード由来として
-扱います。
+扱います。long-press bind の初回押下ではまだ切替が起きないため、プラグインは
+その時点でドラッグを終了せず、タイマー発火（追従）かキー release（追従なし）まで
+保持します。
 
 ## 設定
 
@@ -190,10 +198,10 @@ GNU unique symbol が含まれ、`dlclose()` 後もプロセス内のマッピ�
 使います。
 
 ```sh
-cp build/movespace.so /absolute/path/to/movespace-0.2.1.so
+cp build/movespace.so /absolute/path/to/movespace-0.2.2.so
 hyprctl plugin unload /absolute/path/to/old-movespace.so
-hyprctl plugin load /absolute/path/to/movespace-0.2.1.so
-hyprctl plugin list   # Version: 0.2.1 を確認
+hyprctl plugin load /absolute/path/to/movespace-0.2.2.so
+hyprctl plugin list   # Version: 0.2.2 を確認
 ```
 
 Hyprland を再起動する場合は、設定に書いたパスの `.so` を新しいものに
@@ -211,6 +219,8 @@ Hyprland を再起動する場合は、設定に書いたパスの `.so` を新�
 - キー bind 後のドラッグ閾値クリア:
   `CKeybindManager::handleKeybinds()` →
   `CDragStateController::resetDragThresholdReached()`
+- ドラッグ開始（開始ボタンとドラッグ寿命の確定）:
+  `CLayoutManager::beginDragTarget()`
 - ワークスペース切替時のマウスボタン解放:
   `CMonitor::changeWorkspace()` → `CInputManager::releaseAllMouseButtons()`
 
@@ -218,19 +228,25 @@ Hyprland を再起動する場合は、設定に書いたパスの `.so` を新�
 ときに `ensureMouseBindState()` のドラッグ終了を保留します。対象は次の場合です。
 
 - 現在のキーが `workspace` dispatcher の bind に一致する（press / release bind）。
+  `longPress` bind はタイマー発火まで待つ（`PRESERVE`）、それ以外はこのイベント内の
+  切替を待つ（`PRESERVE_UNTIL_FOLLOW`）として区別します。
 - ワークスペース bind に使われている modifier の押下（例: SUPER）。まだ数字キーが
   押されていない段階でドラッグを終了させないためです。
 - 追従に成功したドラッグの chord に含まれるキーの release（数字キー、SUPER など）。
 
-追従成功後の保留状態は 1 イベント限りではなく、同じドラッグと同じ保持ボタンに
-紐づけて保持します。数字キーを離しても SUPER を離してもドラッグは続き、別の
-数字キーで続けてワークスペースを切り替えられます。実際のマウスボタン release を
-検出したときだけ `endDragTarget()` を呼び、標準の配置処理を実行します。
+追従成功後の保留状態は 1 イベント限りではなく、同じドラッグと、そのドラッグを
+開始した物理ボタンに紐づけて保持します。数字キーを離しても SUPER を離しても
+ドラッグは続き、別の数字キーで続けてワークスペースを切り替えられます。開始ボタンの
+release を検出したときだけ `endDragTarget()` を呼び、標準の配置処理を実行します。
+開始ボタンは `CLayoutManager::beginDragTarget()` の時点で確定するため、ドラッグ中に
+別のボタンが保持されていても、その release でドラッグを終了しません。
 
 ワークスペース bind の押下で切替が実際に追従されなかった場合は、プラグイン自身が
 `endDragTarget()` を呼んで標準の終了動作を復元します。追従前の無関係なキー、
 modifier だけを押して離した場合、リサイズ、follow 無効時は `ensureMouseBindState()`
-をそのまま呼びます。
+をそのまま呼びます。ただし、ワークスペース切替が成立した時点でドラッグ中だった
+場合は、follow の有無にかかわらず開始ボタンを記録し、その release で標準の
+`dragEnd()` を実行します（Hyprland の保持ボタン一覧が既にクリアされているため）。
 
 `handleKeybinds()` は key / scroll bind の実行後にドラッグ閾値をクリアします。
 入力経路の追従でドラッグを継続した場合は、このクリアだけをスキップして
@@ -246,8 +262,10 @@ idle コールバックで新しいカーソル位置に再適用します。ワ
 `CMonitor::changeWorkspace()` は `m_currentlyHeldButtons` をクリアする一方で
 ドラッグコントローラを終了しません。そのため実際のボタン解放時に
 `CInputManager::onMouseButton()` が早期 return し、ドラッグが残る可能性があります。
-プラグインは、追従したドラッグのボタン解放を検出したときだけ
-`endDragTarget()` を呼び、Hyprland 標準の `dragEnd()` で配置を完了します。
+プラグインは、ワークスペース切替時にドラッグが有効なら開始ボタンを記録し、
+そのボタンの physical release を検出したときに `endDragTarget()` を呼んで
+Hyprland 標準の `dragEnd()` で配置を完了します。追従しなかった場合も同じ経路で
+ドラッグを終了するため、`follow_* = false` で切替えても掴んだまま残りません。
 
 ### フック
 
@@ -259,12 +277,15 @@ idle コールバックで新しいカーソル位置に再適用します。ワ
 - `CInputManager::onMouseWheel`
 - `CInputManager::onSwipeBegin` / `onSwipeUpdate` / `onSwipeEnd`
 - `CLayoutManager::moveMouse`
+- `CLayoutManager::beginDragTarget`
 - `CDragStateController::resetDragThresholdReached`
 
 各シンボルはクラス名を含むマングル名で一意性を確認します。1 つでも検索・フックに
 失敗した場合は部分的に稼働させず、それまでにインストールしたフックを解除して
 プラグインのロードを失敗させます。`PLUGIN_EXIT` ではイベントリスナー、保留中の
 idle コールバック、全フックを解除してから `.so` がアンロードされるようにします。
+解除時点で、切替によって Hyprland が保持ボタンを忘れたドラッグが残っている場合は、
+先に `endDragTarget()` でドラッグを終了させます。
 
 ## 制約・未対応
 
@@ -279,6 +300,10 @@ idle コールバック、全フックを解除してから `.so` がアンロ�
 - マルチキー bind や catch-all bind の一致判定は、実際の bind 解決を完全に再現して
   いません。追従対象と判定してドラッグ終了を保留したが実際には切り替わらなかった
   場合、キーイベント終了時に標準のドラッグ終了へ戻します。
+- ドラッグ開始後にプラグインをロードした場合など、開始ボタンを観測できなかった
+  ドラッグでは、保持ボタンの中から開始ボタンを推定します。複数ボタンを保持して
+  いた場合は、実際の開始ボタンと異なるボタンの release で終了する可能性があります。
+  ドラッグ中の unload/load は避けてください。
 - グループ化されたウィンドウは専用の検証をしていません。
 - 0.56.1 以外のバージョンは未検証です。特に 0.57 系は対象外です。
 
@@ -289,14 +314,17 @@ idle コールバック、全フックを解除してから `.so` がアンロ�
   キーボード追従の保留状態（保留のみ / 追従成功 / 追従失敗時の終了復元）に加え、
   modifier prefix、ワークスペースキー押下、追従後のワークスペースキー release、
   SUPER release、2 つ目のワークスペースキー、無関係キー、中断した modifier、
-  release bind を `ctest` で 1/1 成功。
-- 実機: 動作中の Hyprland 0.56.1 で、古い 0.1.0 をアンロードし、
-  別名の新しいバイナリから 0.2.1 をロード。`hyprctl plugin list` で
-  Version 0.2.1、設定値の登録と `hyprctl getoption` を確認。
-- GUI 入力: 一時的な headless 出力に隔離したテストウィンドウを作り、
-  `zwlr_virtual_pointer_v1` でドラッグを開始してウィンドウがポインタに追従する
-  ことまで確認。`zwp_virtual_keyboard_v1` の SUPER+1 注入は Hyprland の
-  dynamic keyboard permission に拒否されたため、**実キーによるワークスペース
-  切替と release の end-to-end 検証は未完了**です。既存ウィンドウは動かして
-  いません。この部分は上記の単体テストと Hyprland 0.56.1 の入力経路に基づく
-  検証です。
+  release bind、long-press bind の遅延発火、開始ボタンの追跡（複数保持ボタンの
+  release で終了しないこと）を `ctest` で 1/1 成功。
+- 実機: 動作中の Hyprland 0.56.1 で、ロード済みの 0.2.1 をアンロードし、
+  別名の `movespace-0.2.2.so` から 0.2.2 をロード。`hyprctl plugin list` で
+  Version 0.2.2、4 つの設定値の登録と `hyprctl getoption` の既定値を確認。
+  9 個のフックがすべてインストールできたことも、このロード成功で確認しています。
+- GUI 入力: 0.2.2 では実キーを使った end-to-end 検証を行っていません。
+  0.2.1 時点で、一時的な headless 出力に隔離したテストウィンドウを
+  `zwlr_virtual_pointer_v1` でドラッグしてポインタ追従までは確認しましたが、
+  `zwp_virtual_keyboard_v1` の SUPER+1 注入は Hyprland の dynamic keyboard
+  permission に拒否されました。そのため、**キーボード切替、キー release 後の
+  ドラッグ維持、複数ボタン、follow 無効時の release は実機 end-to-end 未確認**
+  です。既存ウィンドウは動かしていません。この部分は上記の単体テストと
+  Hyprland 0.56.1 の入力経路に基づく検証です。

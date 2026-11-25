@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.19)
 
-project(movespace VERSION 0.2.1 LANGUAGES CXX)
+project(movespace VERSION 0.2.2 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 include(CTest)
