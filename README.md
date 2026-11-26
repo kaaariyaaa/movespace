@@ -170,7 +170,9 @@ cmake --build build -j"$(nproc)"
 
 ```sh
 mkdir -p ~/.config/hypr/plugins
-cp build/movespace.so ~/.config/hypr/plugins/
+install_tmp=$(mktemp ~/.config/hypr/plugins/.movespace.XXXXXX)
+cp build/movespace.so "$install_tmp" &&
+    mv -T "$install_tmp" ~/.config/hypr/plugins/movespace.so
 ```
 
 上の設定例のように `plugin = /home/USER/.config/hypr/plugins/movespace.so` を
@@ -185,27 +187,33 @@ hyprctl plugin list
 hyprctl plugin unload /absolute/path/to/movespace.so
 ```
 
-### 同じパスへの差し替えに注意
+### ロード済みファイルを上書きしない
 
-Hyprland を起動したまま同じパスの `.so` を上書きして
-`hyprctl plugin unload` → `hyprctl plugin load` しても、**古いバイナリが
-ロードされたままになることがあります**。このプラグインの `.so` には
-GNU unique symbol が含まれ、`dlclose()` 後もプロセス内のマッピングが
-残るためです。`hyprctl plugin list` の `Version` が期待した値か必ず確認して
-ください。
+**ロード済みの `.so` に `cp` したり、そのファイルを再ビルドしてはいけません。**
+`cp` がロード中の inode を切り詰めると、実行中のコードやデータのマッピングが
+壊れて Hyprland がクラッシュする可能性があります。unload 後でも GNU unique
+symbol によりマッピングが残ることがあるため、そのセッションで一度でも
+ロードしたファイルは上書きしないでください。
 
-同じセッションで確実に差し替える場合は、ビルドごとに別のファイル名を
-使います。
+インストール例は一時ファイルを作成してから rename するため、既存の inode を
+直接上書きしません。ただし同じパスの再ロードでは古いバイナリが再利用される
+場合があります。通常の更新はインストール後に Hyprland を再起動してください。
+
+開発中に同じセッションで試す場合は、毎回 `mktemp` で未使用ファイルを作ります。
+`build/movespace.so` 自体はロードせず、ビルド出力専用にしてください。
 
 ```sh
-cp build/movespace.so /absolute/path/to/movespace-0.2.2.so
-hyprctl plugin unload /absolute/path/to/old-movespace.so
-hyprctl plugin load /absolute/path/to/movespace-0.2.2.so
-hyprctl plugin list   # Version: 0.2.2 を確認
+plugin_copy=$(mktemp /tmp/movespace.XXXXXXXX.so)
+cp build/movespace.so "$plugin_copy" && echo "$plugin_copy"
 ```
 
-Hyprland を再起動する場合は、設定に書いたパスの `.so` を新しいものに
-置き換えれば反映されます。ドラッグ中に unload/load しないでください。
+コピー成功後、`hyprctl plugin list` で現在の版を確認し、ロード時に使った
+正確なパスで古いプラグインを unload してから、`"$plugin_copy"` を load します。
+**同じ版がすでにロードされていれば、再ロードは不要です。**
+ドラッグ中に unload/load しないでください。
+
+クラッシュ後の safe mode ではプラグインを自動的に再ロードせず、まずログと
+原因を確認してください。ロード成功だけではドラッグ処理の安全性は確認できません。
 
 ## 実装上の根拠（Hyprland 0.56.1）
 
