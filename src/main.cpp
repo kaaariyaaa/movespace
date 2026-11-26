@@ -1,20 +1,5 @@
 #include "SwitchContext.hpp"
-
-#include <hyprland/src/plugins/PluginAPI.hpp>
-#include <hyprland/src/plugins/HookSystem.hpp>
-#include <hyprland/src/event/EventBus.hpp>
-#include <hyprland/src/layout/LayoutManager.hpp>
-#include <hyprland/src/layout/target/Target.hpp>
-#include <hyprland/src/desktop/state/GlobalWindowController.hpp>
-#include <hyprland/src/desktop/state/FocusState.hpp>
-#include <hyprland/src/desktop/view/Window.hpp>
-#include <hyprland/src/desktop/Workspace.hpp>
-#include <hyprland/src/output/Monitor.hpp>
-#include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
-#include <hyprland/src/managers/input/InputManager.hpp>
-#include <hyprland/src/managers/KeybindManager.hpp>
-#include <hyprland/src/managers/SeatManager.hpp>
-#include <hyprland/src/config/values/types/BoolValue.hpp>
+#include "HyprlandCompat.hpp"
 
 #include <algorithm>
 #include <any>
@@ -54,6 +39,14 @@ namespace {
     // ensureMouseBindState hook uses it to decide whether ending the drag must
     // be postponed until the keybind has been resolved.
     CKeyboardDragPreserve* g_activeKeyboardPreserve = nullptr;
+
+#if defined(MOVESPACE_HYPRLAND_057)
+    // CKeybindManager::onKeyEvent() calls CLayoutManager::endDragTarget() at
+    // the start of every key event. The hook below suppresses that specific
+    // call while a workspace bind (or a chord that already followed one) must
+    // keep the drag.
+    bool g_suppressDragEndInKeyEvent = false;
+#endif
 
     // The target that was being dragged when the key event armed the
     // suppression. The hook and the post-event fallback must not touch a
@@ -98,8 +91,10 @@ namespace {
     // Hook originals
     // -----------------------------------------------------------------------
 
-    using FnOnKeyEvent      = bool (*)(CKeybindManager*, std::any, SP<IKeyboard>);
-    using FnEnsureMouseBind = bool (*)(CKeybindManager*);
+    using FnOnKeyEvent = bool (*)(compat::KeybindManager*, std::any, SP<IKeyboard>);
+#if !defined(MOVESPACE_HYPRLAND_057)
+    using FnEnsureMouseBind = bool (*)(compat::KeybindManager*);
+#endif
     using FnMouseWheel      = void (*)(CInputManager*, IPointer::SAxisEvent, SP<IPointer>);
     using FnSwipeBegin      = void (*)(CInputManager*, IPointer::SSwipeBeginEvent);
     using FnSwipeUpdate     = void (*)(CInputManager*, IPointer::SSwipeUpdateEvent);
@@ -107,9 +102,14 @@ namespace {
     using FnMoveMouse       = void (*)(Layout::CLayoutManager*, const Vector2D&);
     using FnResetThreshold  = void (*)(Layout::Supplementary::CDragStateController*);
     using FnBeginDrag       = void (*)(Layout::CLayoutManager*, SP<Layout::ITarget>, eMouseBindMode, std::optional<Layout::eRectCorner>, bool);
+#if defined(MOVESPACE_HYPRLAND_057)
+    using FnEndDragTarget   = bool (*)(Layout::CLayoutManager*);
+#endif
 
     CFunctionHook*    g_hookKeyEvent       = nullptr;
+#if !defined(MOVESPACE_HYPRLAND_057)
     CFunctionHook*    g_hookEnsureMouse    = nullptr;
+#endif
     CFunctionHook*    g_hookMouseWheel     = nullptr;
     CFunctionHook*    g_hookSwipeBegin     = nullptr;
     CFunctionHook*    g_hookSwipeUpdate    = nullptr;
@@ -118,8 +118,10 @@ namespace {
     CFunctionHook*    g_hookResetThreshold = nullptr;
     CFunctionHook*    g_hookBeginDrag      = nullptr;
 
-    FnOnKeyEvent      g_origOnKeyEvent      = nullptr;
+    FnOnKeyEvent      g_origOnKeyEvent = nullptr;
+#if !defined(MOVESPACE_HYPRLAND_057)
     FnEnsureMouseBind g_origEnsureMouseBind = nullptr;
+#endif
     FnMouseWheel      g_origMouseWheel      = nullptr;
     FnSwipeBegin      g_origSwipeBegin      = nullptr;
     FnSwipeUpdate     g_origSwipeUpdate     = nullptr;
@@ -127,6 +129,10 @@ namespace {
     FnMoveMouse       g_origMoveMouse       = nullptr;
     FnResetThreshold  g_origResetThreshold  = nullptr;
     FnBeginDrag       g_origBeginDrag       = nullptr;
+#if defined(MOVESPACE_HYPRLAND_057)
+    CFunctionHook*    g_hookEndDrag         = nullptr;
+    FnEndDragTarget   g_origEndDragTarget   = nullptr;
+#endif
 
     // -----------------------------------------------------------------------
     // Small helpers
@@ -160,7 +166,7 @@ namespace {
     }
 
     bool moveToWorkspace(const SP<Layout::ITarget>& target, const PHLWORKSPACE& workspace) {
-        if (!target || !workspace || workspace->m_isSpecialWorkspace)
+        if (!target || !workspace || compat::isSpecialWorkspace(workspace))
             return false;
 
         const auto WINDOW = target->window();
@@ -174,12 +180,259 @@ namespace {
     // -----------------------------------------------------------------------
     // Keyboard keybind matching
     //
-    // CKeybindManager::ensureMouseBindState runs before handleKeybinds(), so
-    // the keybind that is about to fire is not available yet. Inspect the
-    // public bind list and check whether the current key can dispatch a
-    // workspace bind. This only arms the suppression; if no workspace change
-    // actually follows, the wrapper restores the standard drag end.
+    // Hyprland ends an active drag before the keybind that is about to fire is
+    // resolved. Inspect the bind state and check whether the current key can
+    // dispatch a workspace bind. This only arms the suppression; if no
+    // workspace change actually follows, the wrapper restores the standard drag
+    // end. 0.56 uses the legacy SKeybind list, 0.57 uses Keybinds::CRegistry.
     // -----------------------------------------------------------------------
+
+#if defined(MOVESPACE_HYPRLAND_057)
+
+    std::optional<Input::eKeyboardModifiers> modifierFromKeysym(xkb_keysym_t sym) {
+        switch (sym) {
+            case XKB_KEY_Super_L:
+            case XKB_KEY_Super_R: return Input::HL_MODIFIER_META;
+            case XKB_KEY_Alt_L:
+            case XKB_KEY_Alt_R: return Input::HL_MODIFIER_ALT;
+            case XKB_KEY_Control_L:
+            case XKB_KEY_Control_R: return Input::HL_MODIFIER_CTRL;
+            case XKB_KEY_Shift_L:
+            case XKB_KEY_Shift_R: return Input::HL_MODIFIER_SHIFT;
+            case XKB_KEY_Caps_Lock: return Input::HL_MODIFIER_CAPS;
+            case XKB_KEY_Num_Lock: return Input::HL_MODIFIER_MOD2;
+            default: return std::nullopt;
+        }
+    }
+
+    std::optional<Keybinds::SResolvedKey> resolvedKeyFromEvent(const IKeyboard::SKeyEvent& event, const SP<IKeyboard>& keyboard) {
+        const auto KEYCODE = sc<xkb_keycode_t>(event.keycode + 8);
+
+        if (!keyboard)
+            return Keybinds::SResolvedKey{.code = KEYCODE};
+
+        for (auto* state : {keyboard->m_xkbState, keyboard->m_xkbSymState, keyboard->m_xkbStaticState}) {
+            if (!state)
+                continue;
+
+            const auto SYM = xkb_state_key_get_one_sym(state, KEYCODE);
+            if (SYM == XKB_KEY_NoSymbol)
+                continue;
+
+            return Keybinds::SResolvedKey{.sym = SYM, .code = KEYCODE, .modifier = modifierFromKeysym(SYM)};
+        }
+
+        return Keybinds::SResolvedKey{.code = KEYCODE};
+    }
+
+    std::optional<Input::eKeyboardModifiers> modifierForKey(const SP<IKeyboard>& keyboard, xkb_keycode_t keycode) {
+        if (!keyboard)
+            return std::nullopt;
+
+        for (auto* state : {keyboard->m_xkbState, keyboard->m_xkbSymState, keyboard->m_xkbStaticState}) {
+            if (!state)
+                continue;
+
+            const auto SYM = xkb_state_key_get_one_sym(state, keycode);
+            if (SYM == XKB_KEY_NoSymbol)
+                continue;
+
+            if (const auto MODIFIER = modifierFromKeysym(SYM))
+                return MODIFIER;
+        }
+
+        return std::nullopt;
+    }
+
+    bool workspaceBindMatches(const Keybinds::PBind& bind, const Keybinds::SBindEventContext& context, bool release, bool& deferred) {
+        if (!bind || !bind->enabled() || bind->metadata().handler != "workspace")
+            return false;
+
+        if (bind->hasFlag(Keybinds::BIND_FLAG_MOUSE))
+            return false;
+
+        if (bind->hasFlag(Keybinds::BIND_FLAG_RELEASE) != release)
+            return false;
+
+        if (bind->matches(context) != Keybinds::BIND_MATCH_FULL)
+            return false;
+
+        deferred = bind->hasFlag(Keybinds::BIND_FLAG_LONG_PRESS);
+        return true;
+    }
+
+    // True when the pressed modifier is part of at least one enabled workspace
+    // bind. Such a modifier is a chord prefix: pressing it while dragging must
+    // not end the drag before the workspace key arrives.
+    bool modifierUsedByWorkspaceBind(const SP<IKeyboard>& keyboard, xkb_keycode_t keycode) {
+        const auto MODIFIER = modifierForKey(keyboard, keycode);
+        if (!MODIFIER)
+            return false;
+
+        const auto* MANAGER = compat::keybindManager();
+        if (!MANAGER)
+            return false;
+
+        const auto MASK   = sc<uint32_t>(*MODIFIER);
+        const auto SUBMAP = std::string{MANAGER->currentSubmap()};
+
+        for (const auto& BIND : MANAGER->registry().binds()) {
+            if (!BIND || !BIND->enabled() || BIND->metadata().handler != "workspace" || BIND->hasFlag(Keybinds::BIND_FLAG_MOUSE))
+                continue;
+
+            const bool UNIVERSAL = BIND->hasFlag(Keybinds::BIND_FLAG_SUBMAP_UNIVERSAL);
+            if (!UNIVERSAL && BIND->metadata().submap != SUBMAP)
+                continue;
+
+            if (sc<uint32_t>(BIND->modifierMask()) & MASK)
+                return true;
+        }
+
+        return false;
+    }
+
+    bool isModifierKey(const SP<IKeyboard>& keyboard, xkb_keycode_t keycode) {
+        return modifierForKey(keyboard, keycode).has_value();
+    }
+
+    std::vector<uint32_t> pressedKeycodes() {
+        std::vector<uint32_t> pressed;
+
+        const auto* MANAGER = compat::keybindManager();
+        if (!MANAGER)
+            return pressed;
+
+        for (const auto& INPUT : MANAGER->inputState().pressed()) {
+            if (INPUT.key.code != 0)
+                pressed.push_back(INPUT.key.code);
+        }
+
+        return pressed;
+    }
+
+    EWorkspaceBindMatch matchFollowedWorkspaceBind(const IKeyboard::SKeyEvent& event, const SP<IKeyboard>& keyboard) {
+        if (!follows(ESwitchOrigin::KEYBOARD))
+            return EWorkspaceBindMatch::NONE;
+
+        const auto* MANAGER = compat::keybindManager();
+        if (!MANAGER || !g_pInputManager || !g_layoutManager)
+            return EWorkspaceBindMatch::NONE;
+
+        const auto& DRAG = g_layoutManager->dragController();
+        if (!DRAG || !DRAG->target() || DRAG->mode() != MBIND_MOVE)
+            return EWorkspaceBindMatch::NONE;
+
+        if (!Desktop::View::validMapped(DRAG->target()->window()))
+            return EWorkspaceBindMatch::NONE;
+
+        const auto KEY = resolvedKeyFromEvent(event, keyboard);
+        if (!KEY)
+            return EWorkspaceBindMatch::NONE;
+
+        std::vector<Keybinds::SResolvedKey> held;
+        for (const auto& INPUT : MANAGER->inputState().heldKeys())
+            held.push_back(INPUT);
+
+        const auto MODS = g_pInputManager->getModsFromAllKBs();
+
+        if (event.state == WL_KEYBOARD_KEY_STATE_RELEASED) {
+            const Keybinds::SPressedInput* PRESSED = nullptr;
+            for (const auto& INPUT : MANAGER->inputState().pressed()) {
+                if (INPUT.key.code == KEY->code && INPUT.device.lock() == keyboard) {
+                    PRESSED = &INPUT;
+                    break;
+                }
+            }
+
+            if (!PRESSED)
+                return EWorkspaceBindMatch::NONE;
+
+            const auto CONTEXT = Keybinds::SBindEventContext{
+                .heldKeys         = held,
+                .trigger          = PRESSED->key,
+                .modifiersNow     = MODS,
+                .modifiersAtPress = PRESSED->modifiersAtPress,
+                .pressed          = false,
+                .device           = keyboard,
+                .submap           = PRESSED->submapAtPress,
+            };
+
+            for (const auto& BIND : MANAGER->registry().binds()) {
+                bool deferred = false;
+                if (workspaceBindMatches(BIND, CONTEXT, true, deferred))
+                    return EWorkspaceBindMatch::IMMEDIATE;
+            }
+
+            return EWorkspaceBindMatch::NONE;
+        }
+
+        held.push_back(*KEY);
+
+        const auto CONTEXT = Keybinds::SBindEventContext{
+            .heldKeys         = held,
+            .trigger          = KEY,
+            .modifiersNow     = MODS,
+            .modifiersAtPress = MODS,
+            .pressed          = true,
+            .device           = keyboard,
+            .submap           = std::string{MANAGER->currentSubmap()},
+        };
+
+        bool deferred = false;
+        for (const auto& BIND : MANAGER->registry().binds()) {
+            bool isDeferred = false;
+            if (!workspaceBindMatches(BIND, CONTEXT, false, isDeferred))
+                continue;
+
+            if (!isDeferred)
+                return EWorkspaceBindMatch::IMMEDIATE;
+
+            deferred = true;
+        }
+
+        return deferred ? EWorkspaceBindMatch::DEFERRED : EWorkspaceBindMatch::NONE;
+    }
+
+    // Repeat/long-press workspace binds dispatch from an event-loop timer, not
+    // from inside onKeyEvent. While such a bind is physically held, the key is
+    // still the processing path for the workspace change.
+    bool asyncKeyboardWorkspaceBindHeld() {
+        const auto* MANAGER = compat::keybindManager();
+        if (!MANAGER)
+            return false;
+
+        std::vector<Keybinds::SResolvedKey> held;
+        for (const auto& INPUT : MANAGER->inputState().heldKeys())
+            held.push_back(INPUT);
+
+        for (const auto& INPUT : MANAGER->inputState().pressed()) {
+            if (INPUT.key.code == 0 || INPUT.key.event)
+                continue;
+
+            const auto CONTEXT = Keybinds::SBindEventContext{
+                .heldKeys         = held,
+                .trigger          = INPUT.key,
+                .modifiersNow     = g_pInputManager ? g_pInputManager->getModsFromAllKBs() : Input::HL_MODIFIER_NONE,
+                .modifiersAtPress = INPUT.modifiersAtPress,
+                .pressed          = true,
+                .device           = INPUT.device.lock(),
+                .submap           = INPUT.submapAtPress,
+            };
+
+            for (const auto& BIND : MANAGER->registry().binds()) {
+                if (!BIND || !BIND->enabled() || BIND->metadata().handler != "workspace" || BIND->hasFlag(Keybinds::BIND_FLAG_MOUSE))
+                    continue;
+                if (!BIND->hasFlag(Keybinds::BIND_FLAG_REPEAT) && !BIND->hasFlag(Keybinds::BIND_FLAG_LONG_PRESS))
+                    continue;
+                if (BIND->isFullyHeld(CONTEXT))
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+#else
 
     bool keysymMatches(const SP<IKeyboard>& keyboard, xkb_keycode_t keycode, xkb_keysym_t wanted) {
         if (!keyboard || wanted == XKB_KEY_NoSymbol)
@@ -242,10 +495,10 @@ namespace {
     }
 
     const SPressedKeyWithMods* pressedKeyFor(xkb_keycode_t keycode) {
-        if (!g_pKeybindManager)
+        if (!compat::keybindManager())
             return nullptr;
 
-        for (const auto& KEY : g_pKeybindManager->m_pressedKeys) {
+        for (const auto& KEY : compat::keybindManager()->m_pressedKeys) {
             if (KEY.keycode == keycode)
                 return &KEY;
         }
@@ -256,17 +509,17 @@ namespace {
     // True when the pressed modifier is part of at least one enabled workspace
     // bind. Such a modifier is a chord prefix: pressing it while dragging must
     // not end the drag before the workspace key arrives.
-    bool modifierUsedByWorkspaceBind(xkb_keycode_t keycode) {
-        if (!g_pKeybindManager)
+    bool modifierUsedByWorkspaceBind(const SP<IKeyboard>& keyboard, xkb_keycode_t keycode) {
+        if (!compat::keybindManager())
             return false;
 
-        const auto MODIFIER = g_pKeybindManager->keycodeToModifier(keycode);
+        const auto MODIFIER = compat::keybindManager()->keycodeToModifier(keycode);
         if (MODIFIER == 0)
             return false;
 
-        const auto SUBMAP = g_pKeybindManager->getCurrentSubmap();
+        const auto SUBMAP = compat::keybindManager()->getCurrentSubmap();
 
-        for (const auto& BIND : g_pKeybindManager->m_keybinds) {
+        for (const auto& BIND : compat::keybindManager()->m_keybinds) {
             if (!BIND || !BIND->enabled || BIND->mouse || BIND->shadowed || BIND->handler != "workspace" || BIND->ignoreMods)
                 continue;
             if (BIND->submap.name != SUBMAP.name && !BIND->submapUniversal)
@@ -278,13 +531,17 @@ namespace {
         return false;
     }
 
+    bool isModifierKey(const SP<IKeyboard>& keyboard, xkb_keycode_t keycode) {
+        return compat::keybindManager() && compat::keybindManager()->keycodeToModifier(keycode) != 0;
+    }
+
     std::vector<uint32_t> pressedKeycodes() {
         std::vector<uint32_t> pressed;
 
-        if (!g_pKeybindManager)
+        if (!compat::keybindManager())
             return pressed;
 
-        for (const auto& KEY : g_pKeybindManager->m_pressedKeys) {
+        for (const auto& KEY : compat::keybindManager()->m_pressedKeys) {
             if (KEY.keycode != 0)
                 pressed.push_back(KEY.keycode);
         }
@@ -296,7 +553,7 @@ namespace {
         if (!follows(ESwitchOrigin::KEYBOARD))
             return EWorkspaceBindMatch::NONE;
 
-        if (!g_pKeybindManager || !g_pInputManager || !g_layoutManager)
+        if (!compat::keybindManager() || !g_pInputManager || !g_layoutManager)
             return EWorkspaceBindMatch::NONE;
 
         const auto& DRAG = g_layoutManager->dragController();
@@ -315,7 +572,7 @@ namespace {
             if (!PRESSED)
                 return EWorkspaceBindMatch::NONE;
 
-            for (const auto& BIND : g_pKeybindManager->m_keybinds) {
+            for (const auto& BIND : compat::keybindManager()->m_keybinds) {
                 if (bindMatches(BIND, keyboard, KEYCODE, PRESSED->keysym, PRESSED->modmaskAtPressTime, PRESSED->submapAtPress, true))
                     return EWorkspaceBindMatch::IMMEDIATE;
             }
@@ -324,10 +581,10 @@ namespace {
         }
 
         const auto MODS   = g_pInputManager->getModsFromAllKBs();
-        const auto SUBMAP = g_pKeybindManager->getCurrentSubmap();
+        const auto SUBMAP = compat::keybindManager()->getCurrentSubmap();
 
         bool       deferred = false;
-        for (const auto& BIND : g_pKeybindManager->m_keybinds) {
+        for (const auto& BIND : compat::keybindManager()->m_keybinds) {
             if (!bindMatches(BIND, keyboard, KEYCODE, XKB_KEY_NoSymbol, MODS, SUBMAP, false))
                 continue;
 
@@ -346,14 +603,14 @@ namespace {
     // from inside onKeyEvent. While such a bind is physically held, the key is
     // still the processing path for the workspace change.
     bool asyncKeyboardWorkspaceBindHeld() {
-        if (!g_pKeybindManager)
+        if (!compat::keybindManager())
             return false;
 
-        for (const auto& KEY : g_pKeybindManager->m_pressedKeys) {
+        for (const auto& KEY : compat::keybindManager()->m_pressedKeys) {
             if (KEY.keycode == 0 || KEY.keyName.starts_with("mouse:"))
                 continue;
 
-            for (const auto& BIND : g_pKeybindManager->m_keybinds) {
+            for (const auto& BIND : compat::keybindManager()->m_keybinds) {
                 if (!BIND || !BIND->enabled || BIND->mouse || BIND->handler != "workspace")
                     continue;
                 if (!BIND->repeat && !BIND->longPress)
@@ -371,6 +628,8 @@ namespace {
 
         return false;
     }
+
+#endif
 
     ESwitchOrigin currentOrigin() {
         const auto ORIGIN = g_context.active();
@@ -407,7 +666,7 @@ namespace {
             g_crossMonitorFollow.reposition = false;
             g_crossMonitorFollow.lock.reset();
 
-            if (!TARGET || !WORKSPACE || WORKSPACE->m_isSpecialWorkspace)
+            if (!TARGET || !WORKSPACE || compat::isSpecialWorkspace(WORKSPACE))
                 return;
 
             if (!Desktop::View::validMapped(TARGET->window()))
@@ -449,7 +708,7 @@ namespace {
     // Input hooks
     // -----------------------------------------------------------------------
 
-    bool hookOnKeyEvent(CKeybindManager* self, std::any event, SP<IKeyboard> keyboard) {
+    bool hookOnKeyEvent(compat::KeybindManager* self, std::any event, SP<IKeyboard> keyboard) {
         const auto            SCOPE             = g_context.enter(ESwitchOrigin::KEYBOARD);
         const bool            PREVIOUS_FOLLOWED = std::exchange(g_dragFollowedInInputCall, false);
 
@@ -464,8 +723,8 @@ namespace {
             if (DRAG_ACTIVE) {
                 const auto KEYCODE         = sc<xkb_keycode_t>(KEYEVENT->keycode + 8);
                 const bool PRESSED         = KEYEVENT->state == WL_KEYBOARD_KEY_STATE_PRESSED;
-                const bool IS_MODIFIER     = g_pKeybindManager->keycodeToModifier(KEYCODE) != 0;
-                const bool MODIFIER_PREFIX = IS_MODIFIER && modifierUsedByWorkspaceBind(KEYCODE);
+                const bool IS_MODIFIER     = isModifierKey(keyboard, KEYCODE);
+                const bool MODIFIER_PREFIX = IS_MODIFIER && modifierUsedByWorkspaceBind(keyboard, KEYCODE);
                 const auto WORKSPACE_BIND  = matchFollowedWorkspaceBind(*KEYEVENT, keyboard);
 
                 const auto ACTION = g_keyboardDragPolicy.onKeyEvent(true, follows(ESwitchOrigin::KEYBOARD), PRESSED, IS_MODIFIER, MODIFIER_PREFIX, WORKSPACE_BIND, KEYCODE);
@@ -485,7 +744,13 @@ namespace {
 
         auto        PREVIOUS_TARGET    = std::exchange(g_activeKeyboardPreserveTarget, PRESERVE_TARGET);
         auto* const PREVIOUS           = std::exchange(g_activeKeyboardPreserve, &PRESERVE);
-        const bool  RESULT             = g_origOnKeyEvent(self, std::move(event), std::move(keyboard));
+#if defined(MOVESPACE_HYPRLAND_057)
+        const bool PREVIOUS_SUPPRESS = std::exchange(g_suppressDragEndInKeyEvent, PRESERVE.armed());
+#endif
+        const bool RESULT = g_origOnKeyEvent(self, std::move(event), std::move(keyboard));
+#if defined(MOVESPACE_HYPRLAND_057)
+        g_suppressDragEndInKeyEvent = PREVIOUS_SUPPRESS;
+#endif
         g_activeKeyboardPreserve       = PREVIOUS;
         g_activeKeyboardPreserveTarget = PREVIOUS_TARGET;
 
@@ -497,7 +762,14 @@ namespace {
             if (DRAG && DRAG->target() && DRAG->target() == PRESERVE_TARGET && DRAG->mode() == MBIND_MOVE) {
                 g_keyboardDragPolicy.reset();
                 g_dragButton.reset();
+#if defined(MOVESPACE_HYPRLAND_057)
+                if (g_origEndDragTarget)
+                    g_origEndDragTarget(g_layoutManager.get());
+                else
+                    g_layoutManager->endDragTarget();
+#else
                 g_layoutManager->endDragTarget();
+#endif
             }
         }
 
@@ -506,7 +778,20 @@ namespace {
         return RESULT;
     }
 
-    bool hookEnsureMouseBindState(CKeybindManager* self) {
+#if defined(MOVESPACE_HYPRLAND_057)
+    bool hookEndDragTarget(Layout::CLayoutManager* self) {
+        if (g_suppressDragEndInKeyEvent && g_activeKeyboardPreserve && g_activeKeyboardPreserve->armed()) {
+            const auto& DRAG = g_layoutManager->dragController();
+            if (DRAG && DRAG->target() == g_activeKeyboardPreserveTarget && DRAG->mode() == MBIND_MOVE && Desktop::View::validMapped(DRAG->target()->window())) {
+                g_activeKeyboardPreserve->markSuppressed();
+                return false;
+            }
+        }
+
+        return g_origEndDragTarget(self);
+    }
+#else
+    bool hookEnsureMouseBindState(compat::KeybindManager* self) {
         if (g_activeKeyboardPreserve && g_activeKeyboardPreserve->armed()) {
             const auto& DRAG = g_layoutManager->dragController();
             if (DRAG && DRAG->target() == g_activeKeyboardPreserveTarget && DRAG->mode() == MBIND_MOVE && Desktop::View::validMapped(DRAG->target()->window())) {
@@ -517,6 +802,7 @@ namespace {
 
         return g_origEnsureMouseBind(self);
     }
+#endif
 
     void hookMouseWheel(CInputManager* self, IPointer::SAxisEvent event, SP<IPointer> pointer) {
         const auto SCOPE             = g_context.enter(ESwitchOrigin::SCROLL);
@@ -636,7 +922,7 @@ namespace {
     }
 
     void onWorkspaceActive(const PHLWORKSPACE& workspace) {
-        if (!workspace || workspace->m_isSpecialWorkspace)
+        if (!workspace || compat::isSpecialWorkspace(workspace))
             return;
 
         const auto& DRAG = g_layoutManager->dragController();
@@ -749,11 +1035,19 @@ namespace {
         remove(g_hookSwipeUpdate);
         remove(g_hookSwipeBegin);
         remove(g_hookMouseWheel);
+#if defined(MOVESPACE_HYPRLAND_057)
+        remove(g_hookEndDrag);
+#else
         remove(g_hookEnsureMouse);
+#endif
         remove(g_hookKeyEvent);
 
-        g_origOnKeyEvent      = nullptr;
+        g_origOnKeyEvent = nullptr;
+#if defined(MOVESPACE_HYPRLAND_057)
+        g_origEndDragTarget = nullptr;
+#else
         g_origEnsureMouseBind = nullptr;
+#endif
         g_origMouseWheel      = nullptr;
         g_origSwipeBegin      = nullptr;
         g_origSwipeUpdate     = nullptr;
@@ -769,10 +1063,17 @@ namespace {
 
         g_origOnKeyEvent = reinterpret_cast<FnOnKeyEvent>(g_hookKeyEvent->m_original);
 
+#if defined(MOVESPACE_HYPRLAND_057)
+        if (!installHook("endDragTarget", "CLayoutManager13endDragTarget", reinterpret_cast<const void*>(&hookEndDragTarget), &g_hookEndDrag))
+            return false;
+
+        g_origEndDragTarget = reinterpret_cast<FnEndDragTarget>(g_hookEndDrag->m_original);
+#else
         if (!installHook("ensureMouseBindState", "15CKeybindManager20ensureMouseBindState", reinterpret_cast<const void*>(&hookEnsureMouseBindState), &g_hookEnsureMouse))
             return false;
 
         g_origEnsureMouseBind = reinterpret_cast<FnEnsureMouseBind>(g_hookEnsureMouse->m_original);
+#endif
 
         if (!installHook("onMouseWheel", "13CInputManager12onMouseWheel", reinterpret_cast<const void*>(&hookMouseWheel), &g_hookMouseWheel))
             return false;

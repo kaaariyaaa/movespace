@@ -1,4 +1,4 @@
--- movespace example for Hyprland 0.56.x (Lua config)
+-- movespace example for Hyprland 0.56.1 / 0.57.2 (Lua config)
 --
 -- Lua plugin values are normal config values: plugin.movespace.<key>.
 -- If the values are reported as unknown on the first load, reload the config

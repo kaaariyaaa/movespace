@@ -71,11 +71,13 @@ namespace movespace {
 
     // State machine for the keyboard drag-end suppression.
     //
-    // CKeybindManager::ensureMouseBindState() ends the drag before the keybind is
-    // resolved. When a key may dispatch a workspace bind we arm this guard. Its
-    // hook skips the drag end, and the key event wrapper afterwards either keeps
-    // the drag (the workspace switch followed it) or restores the normal end (the
-    // key did not actually change workspace).
+    // Hyprland ends the active drag before a keybind is resolved: 0.56 calls
+    // CKeybindManager::ensureMouseBindState(), and 0.57 calls
+    // CLayoutManager::endDragTarget() from CKeybindManager::onKeyEvent().
+    // When a key may dispatch a workspace bind we arm this guard. The matching
+    // hook skips that drag end, and the key event wrapper afterwards either
+    // keeps the drag (the workspace switch followed it) or restores the normal
+    // end (the key did not actually change workspace).
     class CKeyboardDragPreserve {
       public:
         // restoreOnMiss: when true and no workspace change follows this event, the
@@ -127,8 +129,7 @@ namespace movespace {
 
     // State that outlives a single key event.
     //
-    // Hyprland's ensureMouseBindState() ends the active drag on every key event,
-    // including releases. A workspace switch fired by SUPER+1 therefore survives
+    // Hyprland ends the active drag on every key event, including releases. A workspace switch fired by SUPER+1 therefore survives
     // the press, but the release of 1 (and of SUPER) ends the drag even though the
     // pointer button is still held. Once a keyboard workspace switch has followed
     // a drag, the keys that formed the chord must be allowed to release without
