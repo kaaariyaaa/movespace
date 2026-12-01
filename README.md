@@ -1,33 +1,33 @@
 # movespace
 
-Hyprland でウィンドウを掴んだままワークスペースを切り替えると、そのウィンドウも切り替え先へ移動するプラグインです。既存のキーバインドやウィンドウの配置方法は変更する必要がありません。
+A Hyprland plugin that moves the window you are dragging to the workspace you switch to. It works with your existing keybindings and preserves Hyprland's native window placement behavior.
 
-## デモ
+## Demo
 
-1. `SUPER + 左クリック` など、普段の操作でウィンドウを掴みます。
-2. 掴んだままキーボード、スクロール、ジェスチャでワークスペースを切り替えます。
-3. マウスボタンを離すと、Hyprland の標準処理でウィンドウが配置されます。
+1. Start dragging a window using your usual mouse binding (e.g. `SUPER + left click`).
+2. While holding the mouse button, switch workspaces using a keybinding, scroll wheel, or touchpad gesture.
+3. Release the mouse button to drop the window using Hyprland's native placement behavior.
 
-Tiling と Floating の両方に対応する設計です。連続したワークスペース切替やモニターをまたぐ移動にも対応していますが、v0.3.0 の GUI 操作は未検証です。
+Designed for both tiled and floating windows, including consecutive workspace switches and moves across monitors. GUI behavior has not been tested in v0.3.0.
 
-## 対応バージョン
+## Compatibility
 
-| Hyprland | ビルド・ABI 検証 | GUI 操作 |
+| Hyprland | Build and ABI verified | GUI tested |
 | --- | --- | --- |
-| 0.57.2 | 済 | 未検証 |
-| 0.56.1 | 済 | 未検証 |
+| 0.57.2 | Yes | No |
+| 0.56.1 | Yes | No |
 
-上記以外のパッチ版は検証対象外です。0.58 以降には対応していません。
+Other patch releases have not been verified. Hyprland 0.58 and later are not supported.
 
-実行中の Hyprland と同じコミットの開発ヘッダを使ってビルドしてください。ABI が一致しない場合、プラグインはロードを拒否します。
+Build the plugin against headers from the exact Hyprland commit you are running. The plugin refuses to load if the ABI does not match.
 
-詳しくは [検証結果](docs/testing.md) を参照してください。
+See [test results](docs/testing.md) (Japanese) for details.
 
-## インストール
+## Installation
 
 ### Nix / NixOS
 
-`flake.nix` に追加します。
+Add movespace to your `flake.nix`:
 
 ```nix
 inputs.movespace = {
@@ -36,7 +36,7 @@ inputs.movespace = {
 };
 ```
 
-Home Manager の設定例（nixpkgs の Hyprland を使う場合）:
+Home Manager example using Hyprland from nixpkgs:
 
 ```nix
 { inputs, pkgs, ... }:
@@ -58,14 +58,14 @@ in
 }
 ```
 
-この例は NixOS 側で `programs.hyprland.enable = true;` を設定し、`pkgs.hyprland` を使う場合のものです。別の Hyprland パッケージを使う場合は、そのパッケージを `mkMovespace` に渡してください。
+This example assumes that `programs.hyprland.enable = true;` is set in your NixOS configuration and that the session uses `pkgs.hyprland`. If you use a different Hyprland package, pass that package to `mkMovespace`.
 
-- [Hyprland flake を使う設定例](examples/nixos-hyprland-flake.nix)
-- [認証・overlay・ビルドの詳細](docs/installation.md)
+- [Example using the Hyprland flake](examples/nixos-hyprland-flake.nix)
+- [Authentication, overlays, and build instructions](docs/installation.md) (Japanese)
 
-### 手動
+### Manual
 
-必要なもの: 対象 Hyprland の開発ヘッダ、CMake 3.19 以上、C++26 対応コンパイラ、pkg-config、binutils（実行中の Hyprland の PATH に `nm` が必要）。
+Requirements: matching Hyprland development headers, CMake 3.19 or later, a C++26-compatible compiler, pkg-config, and binutils (`nm` must be available in the running Hyprland process's PATH).
 
 ```sh
 git clone git@github.com:kaaariyaaa/movespace.git
@@ -81,16 +81,16 @@ cp build/movespace.so "$install_tmp" &&
     mv -T "$install_tmp" ~/.config/hypr/plugins/movespace.so
 ```
 
-下の設定例を追加し、Hyprland を再起動してください。ロード済みの `.so` を直接上書きするとクラッシュする可能性があります。
+Add the configuration below and restart Hyprland. Never overwrite a loaded `.so` file in place, as this may crash Hyprland.
 
-## 設定
+## Configuration
 
-| 設定 | 既定値 | 追従する操作 |
+| Option | Default | Workspace switching method |
 | --- | --- | --- |
-| `follow_keyboard` | `true` | キーボード |
-| `follow_scroll` | `true` | スクロール |
-| `follow_gesture` | `true` | タッチパッドのスワイプ |
-| `follow_ipc` | `false` | IPC（`hyprctl dispatch workspace` など） |
+| `follow_keyboard` | `true` | Keyboard |
+| `follow_scroll` | `true` | Mouse wheel |
+| `follow_gesture` | `true` | Touchpad swipe |
+| `follow_ipc` | `false` | IPC (e.g. `hyprctl dispatch workspace`) |
 
 ### hyprlang
 
@@ -124,18 +124,18 @@ hl.config({
 })
 ```
 
-Nix の `plugins` でロードする場合は、上記のロード行を重ねて指定する必要はありません。Lua で初回ロード時に設定キーが未登録と表示された場合は、設定を再読み込みしてください。
+If you load the plugin through the Nix `plugins` option, omit the explicit plugin load line above. If Lua reports unknown configuration keys on the first load, reload the configuration after the plugin has loaded.
 
-## 制約
+## Limitations
 
-- Special workspace には追従しません。
-- キーボード操作は `workspace` dispatcher の bind が対象です。IPC 経由の切替は `follow_ipc` に従います。
-- 複雑なキーバインドや複数ボタンの操作には制約があります。
-- グループ化されたウィンドウは専用の検証を行っていません。
-- ドラッグ中にプラグインをロード・アンロードしないでください。
+- Special workspaces are not supported.
+- Keyboard support applies to bindings using the `workspace` dispatcher. IPC-based switches follow the `follow_ipc` setting.
+- Complex keybindings and multi-button interactions have limitations.
+- Grouped windows have not been specifically tested.
+- Do not load or unload the plugin while dragging a window.
 
-詳しい動作と制約は [実装の詳細](docs/implementation.md) を参照してください。
+See [implementation details](docs/implementation.md) (Japanese) for more information.
 
-## ライセンス
+## License
 
-ライセンスは未指定です。
+[MIT](LICENSE).
