@@ -8,14 +8,16 @@ A Hyprland plugin that moves the window you are dragging to the workspace you sw
 2. While holding the mouse button, switch workspaces using a keybinding, scroll wheel, or touchpad gesture.
 3. Release the mouse button to drop the window using Hyprland's native placement behavior.
 
-Designed for both tiled and floating windows, including consecutive workspace switches and moves across monitors. GUI behavior has not been tested in v0.3.0.
+Designed for both tiled and floating windows, including consecutive workspace switches and moves across monitors.
 
 ## Compatibility
 
-| Hyprland | Build and ABI verified | GUI tested |
-| --- | --- | --- |
-| 0.57.2 | Yes | No |
-| 0.56.1 | Yes | No |
+| Hyprland | Build and ABI verified |
+| --- | --- |
+| 0.57.2 | Yes |
+| 0.56.1 | Yes |
+
+GUI testing has also been performed.
 
 Other patch releases have not been verified. Hyprland 0.58 and later are not supported.
 

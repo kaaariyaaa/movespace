@@ -34,5 +34,4 @@
   `CInputManager::onMouseWheel`、swipe 系、`CLayoutManager::moveMouse`、
   `beginDragTarget`、`resetDragThresholdReached` が動的シンボルとして存在することを
   `nm -D` で確認。0.56.1 では `ensureMouseBindState` も存在します。
-- GUI 入力: 未検証。ローカルの NixOS 設定変更、実行中セッションへのプラグイン
-  ロード、ウィンドウ操作は 0.3.0 の作業では行っていません。
+- GUI 入力: 実機でテストを実施。
