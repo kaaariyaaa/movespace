@@ -1,20 +1,20 @@
-# インストールの詳細
+# Installation details
 
-## 設定
+## Configuration
 
-設定値はすべて `plugin:movespace:*` です。既定値は次の通りです。
+All options use the `plugin:movespace:*` namespace. Defaults:
 
-| キー | 既定値 | 意味 |
+| Option | Default | Workspace switching method |
 | --- | --- | --- |
-| `follow_keyboard` | `true` | キーボードでのワークスペース切替に追従 |
-| `follow_scroll` | `true` | マウスホイールでのワークスペース切替に追従 |
-| `follow_gesture` | `true` | タッチパッドのワークスペーススワイプに追従 |
-| `follow_ipc` | `false` | IPC など入力以外のワークスペース切替に追従 |
+| `follow_keyboard` | `true` | Keyboard |
+| `follow_scroll` | `true` | Mouse wheel |
+| `follow_gesture` | `true` | Touchpad swipe |
+| `follow_ipc` | `false` | IPC and other non-input sources |
 
 ### hyprlang
 
 ```ini
-# 絶対パスでプラグインを読み込む
+# Load the plugin using its absolute path
 plugin = /home/USER/.config/hypr/plugins/movespace.so
 
 plugin {
@@ -27,9 +27,9 @@ plugin {
 }
 ```
 
-サンプル: [`examples/movespace.conf`](../examples/movespace.conf)
+Example: [movespace.conf](../examples/movespace.conf).
 
-### Lua 設定
+### Lua
 
 ```lua
 hl.plugin.load("/home/USER/.config/hypr/plugins/movespace.so")
@@ -46,40 +46,33 @@ hl.config({
 })
 ```
 
-Lua 設定は 0.56 系の `hl.plugin.load` / `hl.config` を使う例です。初回読込時に
-プラグインの設定キーが未登録と判定される場合は、プラグイン読込後に一度
-設定を再読込してください。サンプル: [`examples/movespace.lua`](../examples/movespace.lua)
+This example uses the Hyprland 0.56-series `hl.plugin.load` and `hl.config` APIs. If configuration keys are reported as unknown on the first load, reload the configuration after loading the plugin.
 
-### 実行中の変更
+Example: [movespace.lua](../examples/movespace.lua).
+
+### Runtime changes
 
 ```sh
 hyprctl keyword plugin:movespace:follow_ipc true
 hyprctl getoption plugin:movespace:follow_ipc
 ```
 
-## Nix / NixOS からの導入
+## Nix / NixOS
 
-NixOS では、**動作中の Hyprland と同じ derivation** からプラグインをビルドする
-必要があります。このリポジトリの flake は、そのための `lib.mkMovespace`、
-overlay、パッケージを提供します。
+Build the plugin against the same Hyprland derivation used by the running session. The flake provides `lib.mkMovespace`, an overlay, and packages for this purpose.
 
 ```nix
 inputs.movespace.lib.mkMovespace {
   inherit pkgs;
-  hyprland = <実際にセッションで使う Hyprland パッケージ>;
+  hyprland = <Hyprland package used by your session>;
 }
 ```
 
-`hyprland` を省略すると `pkgs.hyprland` を使います。生成される
-`$out/lib/movespace.so` は、渡した Hyprland の dev ヘッダと依存ライブラリに
-対してビルドされます。**nixpkgs の `pkgs.hyprland` と Hyprland flake の
-`packages.<system>.hyprland` は別 derivation です。** セッションで使う方と
-同じものを渡してください。
+If `hyprland` is omitted, it defaults to `pkgs.hyprland`. The resulting `$out/lib/movespace.so` is built against the development headers and dependencies of the supplied Hyprland package. The nixpkgs `pkgs.hyprland` and Hyprland flake `packages.<system>.hyprland` are different derivations. Pass the package used by your session.
 
-### 1. リポジトリを flake input に追加する
+### 1. Add the flake input
 
-リポジトリは private のままです。Nix の flake input には SSH URL を使うのが
-確実です。トークンを `flake.nix` や NixOS 設定に直書きしないでください。
+For private repository access, use an SSH URL for the flake input. Do not embed tokens in `flake.nix` or your NixOS configuration.
 
 ```nix
 inputs.movespace = {
@@ -88,31 +81,25 @@ inputs.movespace = {
 };
 ```
 
-- `git+ssh://` は、Nix を実行するユーザーの SSH 鍵 / ssh-agent を使います。
-  `nixos-rebuild` は通常 root で動くため、root から GitHub に読める鍵
-  （read-only deploy key など）が必要です。
-- HTTPS を使う場合、private リポジトリには認証が必要です。Nix の
-  `access-tokens = github.com=<token>` を**システムの `nix.conf`** に置く方法は
-  ありますが、このリポジトリの設定ファイルや `flake.nix` には書かないでください。
-- `github:kaaariyaaa/movespace` の短縮形は、認証設定がない private リポジトリでは
-  失敗します。
-- flake input の取得はビルド時ではなく Nix クライアントが行います。リモートの
-  Nix daemon やビルドマシンを使う場合は、そのマシンにも同じ読み取り権限が必要です。
+- `git+ssh://` uses the SSH keys or agent of the user running Nix. Since `nixos-rebuild` normally runs as root, ensure root has read access to GitHub, for example through a read-only deploy key.
+- HTTPS access to private repositories requires authentication. Nix supports `access-tokens = github.com=<token>` in the system `nix.conf`. Do not put the token in this repository or in `flake.nix`.
+- The `github:kaaariyaaa/movespace` shorthand fails for a private repository without authentication.
+- The Nix client fetches flake inputs before the build. Ensure that any machine fetching private inputs has the necessary read access.
 
-### 2. nixpkgs の Hyprland を使う場合（最小例）
+### 2. Using Hyprland from nixpkgs
 
-NixOS 側:
+NixOS configuration:
 
 ```nix
 programs.hyprland.enable = true;
-# programs.hyprland.package は既定で pkgs.hyprland。
-# 別の Hyprland を使う場合は、下の Home Manager 例と同じ値を明示する。
+# programs.hyprland.package defaults to pkgs.hyprland.
+# If using another package, explicitly match the Home Manager example below.
 environment.systemPackages = with pkgs; [
-  binutils # plugin が Hyprland 本体のシンボルを nm で探すため
+  binutils # Provides nm for looking up Hyprland symbols.
 ];
 ```
 
-Home Manager 側:
+Home Manager configuration:
 
 ```nix
 { inputs, pkgs, ... }:
@@ -126,8 +113,8 @@ in
   wayland.windowManager.hyprland = {
     enable = true;
 
-    # NixOS の programs.hyprland がコンポジタを提供する場合。
-    # Home Manager に Hyprland も管理させるなら package = pkgs.hyprland; にする。
+    # When the compositor is provided by NixOS programs.hyprland.
+    # To let Home Manager manage Hyprland, set package = pkgs.hyprland; instead.
     package = null;
     portalPackage = null;
 
@@ -138,17 +125,13 @@ in
 }
 ```
 
-`package = null` を使わず Home Manager に Hyprland を管理させる場合は、
-NixOS の `programs.hyprland.package` と Home Manager の
-`wayland.windowManager.hyprland.package` を**同じ `pkgs.hyprland`** にしてください。
-片方だけ別 derivation にすると ABI が一致しません。
+If Home Manager manages Hyprland instead of using `package = null`, set both `programs.hyprland.package` in NixOS and `wayland.windowManager.hyprland.package` in Home Manager to the same `pkgs.hyprland`. Using different derivations can cause an ABI mismatch.
 
-Home Manager モジュールの例: [`examples/nixos-home-manager.nix`](../examples/nixos-home-manager.nix)
+Example: [nixos-home-manager.nix](../examples/nixos-home-manager.nix).
 
-### 3. Hyprland flake を使う場合
+### 3. Using the Hyprland flake
 
-`inputs.hyprland` を使う場合は、NixOS と Home Manager の両方に同じパッケージを
-渡し、プラグインもそのパッケージからビルドします。
+When using `inputs.hyprland`, use the same package in NixOS, Home Manager, and the plugin build.
 
 ```nix
 inputs.hyprland.url = "github:hyprwm/Hyprland";
@@ -170,10 +153,10 @@ let
   };
 in
 {
-  # NixOS モジュール側
+  # NixOS module
   programs.hyprland.package = hyprland;
 
-  # Home Manager モジュール側
+  # Home Manager module
   wayland.windowManager.hyprland.package = hyprland;
   wayland.windowManager.hyprland.plugins = [
     "${movespace}/lib/movespace.so"
@@ -181,38 +164,32 @@ in
 }
 ```
 
-`inputs.hyprland.inputs.nixpkgs.follows = "nixpkgs"` を指定しない場合、
-Hyprland flake が別の nixpkgs を使います。その場合は `movespace` をビルドする
-`pkgs` も Hyprland flake 側の nixpkgs に合わせる必要があります。単純に
-`pkgs.hyprland` と混在させないでください。
+Without `inputs.hyprland.inputs.nixpkgs.follows = "nixpkgs"`, the Hyprland flake uses a separate nixpkgs input. In that case, use matching nixpkgs for the movespace build rather than mixing it with an unrelated `pkgs.hyprland`.
 
-Home Manager モジュールの例: [`examples/nixos-hyprland-flake.nix`](../examples/nixos-hyprland-flake.nix)
+Example: [nixos-hyprland-flake.nix](../examples/nixos-hyprland-flake.nix).
 
-### overlay を使う場合
+### Using the overlay
 
 ```nix
 nixpkgs.overlays = [
   inputs.movespace.overlays.default
 ];
 
-# pkgs.movespace が pkgs.hyprland に対してビルドされる。
+# pkgs.movespace is built against pkgs.hyprland.
 ```
 
-Hyprland flake の overlay も併用する場合は、`final.hyprland` がセッションで使う
-Hyprland になるように overlay の順序と `follows` を確認してください。
+If also using the Hyprland flake's overlay, check overlay order and `follows` so that `final.hyprland` is the Hyprland package used by the session.
 
-### Nix でビルドだけ確認する
+### Checking the Nix build
 
 ```sh
 nix build
 ls -l result/lib/movespace.so
 ```
 
-この `nix build` は flake の nixpkgs（現在は Hyprland 0.57.2）に対する
-サニティビルドです。実際に導入するときは、必ず上記の `mkMovespace` に
-**自分のセッションの Hyprland** を渡してください。
+This builds against the flake's nixpkgs input (Hyprland 0.57.2 at the time of the v0.3.0 verification). For installation, pass the Hyprland package used by your session to `mkMovespace`.
 
-0.56.1 など別の nixpkgs で確認する例:
+To check against another nixpkgs revision, such as one providing Hyprland 0.56.1:
 
 ```sh
 nix build \
@@ -220,29 +197,21 @@ nix build \
   --no-update-lock-file
 ```
 
-### Nix の store パスと上書き
+### Nix store paths and upgrades
 
-Nix が作る `movespace.so` は `/nix/store/...-movespace-0.3.0/lib/movespace.so`
-のような不変パスに置かれます。ソースやバージョンが変わると store パスも変わるため、
-ロード済みの古い inode を新しいビルドで上書きしません。Home Manager の設定も
-新しい store パスを指すようになります。
+Nix places `movespace.so` in an immutable path such as `/nix/store/...-movespace-0.3.0/lib/movespace.so`. Changing the source or version changes the store path instead of overwriting the inode of the loaded plugin. Home Manager configuration then points to the new path.
 
-ただし、**実行中のセッションで `hyprctl plugin load` したパスを、同じセッション中に
-別の `.so` で置き換えないでください。** 新しい store パスを読み込む場合も、
-設定を反映するには Hyprland を再起動するのが安全です。`~/.config` などに
-コピーして使う場合は、下記の「ロード済みファイルを上書きしない」を守ってください。
+Do not replace a shared library loaded with `hyprctl plugin load` during the same Hyprland session. Even when loading from a new store path, restarting Hyprland is the safer way to apply an update. If copying the plugin to a mutable directory such as `~/.config`, follow the precautions below.
 
-## 手動ビルド
+## Manual build
 
-必要なもの:
+Requirements:
 
-- 対象 Hyprland の開発ヘッダ（`pkg-config --cflags hyprland` が通ること）
-- CMake 3.19 以上
-- C++26 対応コンパイラ
-- pkg-config / pkgconf
-- 実行時に `nm`（binutils）。`HyprlandAPI::findFunctionsByName()` が
-  Hyprland 本体の動的シンボルを `nm` で列挙するため、Hyprland プロセスの
-  `PATH` から `nm` を実行できる必要があります。
+- Matching Hyprland development headers (`pkg-config --cflags hyprland` must succeed).
+- CMake 3.19 or later.
+- A C++26-compatible compiler.
+- pkg-config or pkgconf.
+- binutils at runtime: `HyprlandAPI::findFunctionsByName()` invokes `nm` to enumerate dynamic symbols in the Hyprland binary, so `nm` must be available in the Hyprland process's PATH.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -250,16 +219,11 @@ cmake --build build -j"$(nproc)"
 ctest --test-dir build --output-on-failure
 ```
 
-CMake は `pkg-config --modversion hyprland` を見て、0.57 以降なら 0.57 用
-アダプタ、それ以前なら 0.56 用アダプタを選びます。
+CMake uses `pkg-config --modversion hyprland` to select the 0.57 adapter for version 0.57 or later and the 0.56 adapter otherwise. See [supported versions](testing.md) for the verified releases.
 
-生成物は `build/movespace.so` です。プラグインは Hyprland のヘッダだけを利用し、
-Hyprland 本体やその依存ライブラリのシンボルはロード時に本体から解決します。
-依存ライブラリの別バージョンにリンクして ABI がずれるのを避けるためです。
+The build produces `build/movespace.so`. The plugin uses Hyprland's headers and resolves symbols from Hyprland and its dependencies at load time instead of linking against different versions of those dependencies and risking ABI mismatches.
 
-NixOS などで Hyprland を Nix 管理している場合は、**動作中の Hyprland と同じ
-derivation の `dev` 出力**の `share/pkgconfig` を `PKG_CONFIG_PATH` に追加して
-ビルドしてください。別バージョンの dev 出力を使うと ABI が一致しません。
+When Hyprland is managed by Nix, add the `share/pkgconfig` directory from the development output of the exact derivation used by the session to `PKG_CONFIG_PATH`. Using headers from a different version will cause an ABI mismatch.
 
 ```sh
 export PKG_CONFIG_PATH=/path/to/hyprland-0.57.2-dev/share/pkgconfig
@@ -267,7 +231,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j"$(nproc)"
 ```
 
-flake の開発シェルを使う場合:
+Alternatively, use the flake's development shell:
 
 ```sh
 nix develop
@@ -276,7 +240,7 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-## 手動導入
+## Manual installation
 
 ```sh
 mkdir -p ~/.config/hypr/plugins
@@ -285,11 +249,9 @@ cp build/movespace.so "$install_tmp" &&
     mv -T "$install_tmp" ~/.config/hypr/plugins/movespace.so
 ```
 
-上の設定例のように `plugin = /home/USER/.config/hypr/plugins/movespace.so` を
-`hyprland.conf` に追加します。既存の `bind` / `bindm` / `gesture` を変更する必要は
-ありません。設定後は Hyprland を再起動するか、設定を再読込してください。
+Add `plugin = /home/USER/.config/hypr/plugins/movespace.so` to `hyprland.conf`, as shown in the configuration example. Existing `bind`, `bindm`, and `gesture` entries do not need to change. Restart Hyprland or reload the configuration.
 
-一時的に試す場合:
+To test temporarily:
 
 ```sh
 hyprctl plugin load /absolute/path/to/movespace.so
@@ -297,30 +259,19 @@ hyprctl plugin list
 hyprctl plugin unload /absolute/path/to/movespace.so
 ```
 
-### ロード済みファイルを上書きしない
+### Avoid overwriting loaded files
 
-**ロード済みの `.so` に `cp` したり、そのファイルを再ビルドしてはいけません。**
-`cp` がロード中の inode を切り詰めると、実行中のコードやデータのマッピングが
-壊れて Hyprland がクラッシュする可能性があります。unload 後でも GNU unique
-symbol によりマッピングが残ることがあるため、そのセッションで一度でも
-ロードしたファイルは上書きしないでください。
+Never copy a new binary directly over a loaded `.so` or rebuild that file in place. If `cp` truncates a mapped inode, it can corrupt running code and data and crash Hyprland. Mappings may remain after unloading due to GNU unique symbols, so do not overwrite any file that has been loaded in the current session.
 
-インストール例は一時ファイルを作成してから rename するため、既存の inode を
-直接上書きしません。ただし同じパスの再ロードでは古いバイナリが再利用される
-場合があります。通常の更新はインストール後に Hyprland を再起動してください。
+The installation command writes to a temporary file and renames it instead of overwriting the existing inode. Reloading the same path may still reuse the old binary. For regular updates, restart Hyprland after installation.
 
-開発中に同じセッションで試す場合は、毎回 `mktemp` で未使用ファイルを作ります。
-`build/movespace.so` 自体はロードせず、ビルド出力専用にしてください。
+For development within one session, create a fresh path with `mktemp` each time. Keep `build/movespace.so` as a build output only; do not load it directly.
 
 ```sh
 plugin_copy=$(mktemp /tmp/movespace.XXXXXXXX.so)
 cp build/movespace.so "$plugin_copy" && echo "$plugin_copy"
 ```
 
-コピー成功後、`hyprctl plugin list` で現在の版を確認し、ロード時に使った
-正確なパスで古いプラグインを unload してから、`"$plugin_copy"` を load します。
-**同じ版がすでにロードされていれば、再ロードは不要です。**
-ドラッグ中に unload/load しないでください。
+After copying, inspect the loaded version with `hyprctl plugin list`, unload the old plugin using the exact path passed when loading it, and then load `"$plugin_copy"`. If the same version is already loaded, no reload is necessary. Do not load or unload the plugin during a drag.
 
-クラッシュ後の safe mode ではプラグインを自動的に再ロードせず、まずログと
-原因を確認してください。ロード成功だけではドラッグ処理の安全性は確認できません。
+After a crash, do not automatically reload the plugin in safe mode. Inspect the logs and determine the cause first. A successful load alone does not establish that drag handling is safe.

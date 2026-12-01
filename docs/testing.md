@@ -1,37 +1,23 @@
-# 検証結果
+# Test results
 
-## 対象バージョン
+## Compatibility
 
-| Hyprland | 状態 | コミット | ABI |
+| Hyprland | Status | Commit | ABI |
 | --- | --- | --- | --- |
-| **0.57.2** | ビルド・ABI 検証済み | `11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947` | `11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947_aq_0.16_hu_0.14_hg_0.6_hc_0.1_hlg_0.6` |
-| **0.56.1** | ビルド・ABI 検証済み | `5c9377c15f85c50648f35ca5a213754f95b93ca0` | `5c9377c15f85c50648f35ca5a213754f95b93ca0_aq_0.14_hu_0.14_hg_0.5_hc_0.1_hlg_0.6` |
+| **0.57.2** | Build and ABI verified | `11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947` | `11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947_aq_0.16_hu_0.14_hg_0.6_hc_0.1_hlg_0.6` |
+| **0.56.1** | Build and ABI verified | `5c9377c15f85c50648f35ca5a213754f95b93ca0` | `5c9377c15f85c50648f35ca5a213754f95b93ca0_aq_0.14_hu_0.14_hg_0.5_hc_0.1_hlg_0.6` |
 
-- 0.57 系は 0.57.2、0.56 系は 0.56.1 で確認しています。同じ系列のパッチ版
-  （0.57.0 / 0.57.1 / 0.56.0 / 0.56.2 など）は同じアダプタでビルドできる想定ですが、
-  このリポジトリでは実機・ビルドとも未確認です。
-- 0.58 以降は対象外です。Hyprland の内部ヘッダやシンボルが変わった場合は、
-  そのバージョン用のアダプタを追加する必要があります。
-- **Hyprland のプラグイン ABI はコミット単位です。** 別のコミットの Hyprland で
-  ビルドした `.so` を使い回すことはできません。プラグインは起動時に
-  `__hyprland_api_get_hash()` と `__hyprland_api_get_client_hash()` を比較し、
-  不一致ならロードを拒否します。
-- 固定の配布バイナリは提供しません。Nix でも手動ビルドでも、**実際に使う
-  Hyprland のヘッダ**に対してビルドしてください。
+- The verified patch releases are 0.57.2 and 0.56.1. Other patch releases in the same series (such as 0.57.0, 0.57.1, 0.56.0, and 0.56.2) are expected to build with the same adapters, but have not been build-tested or runtime-tested.
+- Hyprland 0.58 and later are not supported. Changes to internal headers or symbols may require a new adapter.
+- Hyprland's plugin ABI is commit-specific. A shared library built against a different Hyprland commit cannot be reused. The plugin compares `__hyprland_api_get_hash()` with `__hyprland_api_get_client_hash()` at initialization and refuses to load if they differ.
+- No prebuilt shared library is distributed. Whether using Nix or building manually, build against the headers of the Hyprland instance you run.
 
-## 検証状況
+## Results
 
-- `nix flake check`: 成功（Hyprland 0.57.2 の Nix パッケージビルドと CTest）。
-- `nix build`（Hyprland 0.57.2）: 成功。
-- Hyprland 0.56.1 の dev ヘッダ / GCC 15.3.0 での手動 CMake ビルド: 成功。
-- `ctest`: 1/1 成功（入力コンテキスト、キーボード追従の保留状態、modifier prefix、
-  release bind、long-press、開始ボタン追跡）。
-- ABI: 0.57.2 ビルドのプラグインに `11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947`
-  を含むクライアントハッシュが埋め込まれることを確認。0.56.1 ビルドも
-  `5c9377c15f85c50648f35ca5a213754f95b93ca0` を含みます。
-- フックシンボル: 0.57.2 の `.Hyprland-wrapped` に
-  `Keybinds::CKeybindManager::onKeyEvent`、`CLayoutManager::endDragTarget`、
-  `CInputManager::onMouseWheel`、swipe 系、`CLayoutManager::moveMouse`、
-  `beginDragTarget`、`resetDragThresholdReached` が動的シンボルとして存在することを
-  `nm -D` で確認。0.56.1 では `ensureMouseBindState` も存在します。
-- GUI 入力: 実機でテストを実施。
+- `nix flake check`: passed (Nix package build against Hyprland 0.57.2 and CTest).
+- `nix build` against Hyprland 0.57.2: passed.
+- Manual CMake build using Hyprland 0.56.1 development headers and GCC 15.3.0: passed.
+- `ctest`: 1/1 passed, covering input contexts, deferred drag termination during keyboard following, modifier prefixes, release bindings, long-press bindings, and tracking the initiating mouse button.
+- ABI: verified that the 0.57.2 build embeds a client hash containing `11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947`, and the 0.56.1 build embeds one containing `5c9377c15f85c50648f35ca5a213754f95b93ca0`.
+- Hook symbols: `nm -D` confirmed that the 0.57.2 `.Hyprland-wrapped` binary exports `Keybinds::CKeybindManager::onKeyEvent`, `CLayoutManager::endDragTarget`, `CInputManager::onMouseWheel`, the swipe handlers, `CLayoutManager::moveMouse`, `beginDragTarget`, and `resetDragThresholdReached`. The 0.56.1 binary also exports `ensureMouseBindState`.
+- GUI input: tested in a running Hyprland session.

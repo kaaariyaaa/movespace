@@ -23,7 +23,7 @@ Other patch releases have not been verified. Hyprland 0.58 and later are not sup
 
 Build the plugin against headers from the exact Hyprland commit you are running. The plugin refuses to load if the ABI does not match.
 
-See [test results](docs/testing.md) (Japanese) for details.
+See [test results](docs/testing.md) for details.
 
 ## Installation
 
@@ -63,7 +63,7 @@ in
 This example assumes that `programs.hyprland.enable = true;` is set in your NixOS configuration and that the session uses `pkgs.hyprland`. If you use a different Hyprland package, pass that package to `mkMovespace`.
 
 - [Example using the Hyprland flake](examples/nixos-hyprland-flake.nix)
-- [Authentication, overlays, and build instructions](docs/installation.md) (Japanese)
+- [Authentication, overlays, and build instructions](docs/installation.md)
 
 ### Manual
 
@@ -136,7 +136,7 @@ If you load the plugin through the Nix `plugins` option, omit the explicit plugi
 - Grouped windows have not been specifically tested.
 - Do not load or unload the plugin while dragging a window.
 
-See [implementation details](docs/implementation.md) (Japanese) for more information.
+See [implementation details](docs/implementation.md) for more information.
 
 ## License
 
